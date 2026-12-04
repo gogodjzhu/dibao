@@ -18,6 +18,7 @@ FROM alpine:latest
 
 RUN apk add --no-cache ca-certificates
 
+WORKDIR /app
 COPY --from=builder /out/server /usr/local/bin/dibao
 
 EXPOSE 8088

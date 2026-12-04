@@ -12,6 +12,7 @@
 
 #include <esp_log.h>
 #include <esp_mac.h>
+#include <esp_sntp.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
@@ -19,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static const char *TAG = "APP";
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -134,10 +136,28 @@ static void show_link_screen(void)
     ui_animation_show_pairing(&info);
 }
 
+/* HTTPS 证书校验需要可信时间；设备无 RTC，联网后通过 SNTP 校时。 */
+#define TIME_VALID_THRESHOLD 1700000000
+
+static void start_sntp(void)
+{
+    esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_setservername(1, "time.cloudflare.com");
+    esp_sntp_init();
+}
+
+static bool https_time_ready(const app_config_t *config)
+{
+    if (strncmp(config->api_base_url, "https://", 8) != 0) return true;
+    return time(NULL) >= TIME_VALID_THRESHOLD;
+}
+
 static void request_register(int64_t now)
 {
     app_config_t config;
     app_config_get_active(&config);
+    if (!https_time_ready(&config)) { s_app.pairing_retry_at = now + 2000; return; }
     if (!s_app.online || !config.api_base_url[0] || s_app.register_pending) return;
     network_job_t job = {.kind = NETWORK_REGISTER, .request_id = ++s_app.sequence};
     snprintf(job.hardware_id, sizeof(job.hardware_id), "%s", s_app.hardware);
@@ -158,6 +178,7 @@ static void request_me(int64_t now)
 {
     app_config_t config;
     app_config_get_active(&config);
+    if (!https_time_ready(&config)) { s_app.pairing_retry_at = now + 2000; return; }
     if (!s_app.online || !config.device_token[0] || s_app.me_pending) return;
     network_job_t job = {.kind = NETWORK_ME, .request_id = ++s_app.sequence};
     if (network_worker_submit(&job)) {
@@ -174,6 +195,7 @@ static void request_pairing(int64_t now)
 {
     app_config_t config;
     app_config_get_active(&config);
+    if (!https_time_ready(&config)) { s_app.pairing_retry_at = now + 2000; return; }
     if (!s_app.online || !config.device_token[0] || s_app.pairing_pending) return;
     if (now < s_app.pairing_retry_at) return;
     network_job_t job = {.kind = NETWORK_POLL_PAIRING, .request_id = ++s_app.sequence};
@@ -190,6 +212,7 @@ static void request_pairing_refresh(int64_t now)
 {
     app_config_t config;
     app_config_get_active(&config);
+    if (!https_time_ready(&config)) { s_app.pairing_retry_at = now + 2000; return; }
     if (!s_app.online || !config.device_token[0] || s_app.refresh_pending) return;
     network_job_t job = {.kind = NETWORK_REFRESH_PAIRING, .request_id = ++s_app.sequence};
     if (network_worker_submit(&job)) {
@@ -227,6 +250,9 @@ static void reset_registration(void)
 static void request_next(int64_t now)
 {
     if (s_app.pairing.state != APP_LINK_BOUND) return;
+    app_config_t config;
+    app_config_get_active(&config);
+    if (!https_time_ready(&config)) { s_app.retry_at = now + 2000; return; }
     s_app.state.next_requested = true;
     if (!s_app.online || s_app.next_pending || now < s_app.retry_at) return;
     network_job_t job = {.kind = NETWORK_NEXT, .request_id = ++s_app.sequence};
@@ -481,6 +507,7 @@ esp_err_t app_controller_run(void)
     if ((err = wifi_manager_init()) != ESP_OK || (err = button_input_init()) != ESP_OK
         || (err = board_led_init()) != ESP_OK || (err = network_worker_start()) != ESP_OK) return err;
     if (!http_server_start()) ESP_LOGW(TAG, "管理服务器未启动");
+    start_sntp();
     if ((err = wifi_manager_start()) != ESP_OK) return err;
     s_app.last_wifi = (wifi_status_t)-1;
     s_app.last_mode = (wifi_work_mode_t)-1;
@@ -537,6 +564,9 @@ esp_err_t app_controller_run(void)
             show_link_screen();
         } else if (!config.api_base_url[0]) {
             set_link(APP_LINK_SETUP, "请打开配网页面填写后端地址");
+            show_link_screen();
+        } else if (!https_time_ready(&config)) {
+            set_link(APP_LINK_REGISTERING, "正在同步网络时间…");
             show_link_screen();
         } else if (!config.device_token[0]) {
             if (!s_app.register_pending && now >= s_app.pairing_retry_at) request_register(now);
