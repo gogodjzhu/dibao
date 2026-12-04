@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>服务器 · dibao</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header><div class="logo">d</div><div><h1>服务器配置</h1><div class="sub">指向你的 dibao server</div></div></header>
+  <nav><a href="/">首页</a><a href="/wifi">WiFi</a><a class="active" href="/server">服务器</a><a href="/pair">绑定</a><a href="/status">状态</a></nav>
+
+  <div class="card">
+    <h2>后端地址</h2>
+    <label>API 根地址</label>
+    <input id="url" placeholder="http://192.168.1.10:8088" maxlength="255">
+    <div class="muted" style="margin-top:6px">只填写根地址，不要带 /v1 或结尾斜杠。设备会自动拼接设备 API。</div>
+    <div class="row">
+      <button class="secondary" id="test" onclick="test()">测试连接</button>
+      <button id="save" onclick="save()">保存配置</button>
+    </div>
+    <div id="msg" class="statusbar">修改服务器地址后，旧设备令牌会失效并重新注册。</div>
+  </div>
+
+  <div class="card">
+    <h2>显示设置</h2>
+    <label>屏幕方向</label>
+    <select id="flip"><option value="0">正常横屏</option><option value="1">180° 翻转（倒装）</option></select>
+    <label>每条内容展示时长（秒）</label>
+    <input id="interval" type="number" min="10" max="600" step="1" placeholder="60">
+    <div class="muted" style="margin-top:6px">翻转需要重启设备；展示时长保存后下一条内容生效。</div>
+  </div>
+
+  <div class="card">
+    <h2>下一步</h2>
+    <ol class="steps">
+      <li>保存服务器地址并确保测试通过。</li>
+      <li>设备自动注册后会显示 6 位配对码。</li>
+      <li>把手机连回正常 WiFi，登录用户平台，在 <a href="/pair">绑定</a> 页输入配对码。</li>
+    </ol>
+    <div class="row"><a class="btn" href="/pair">查看配对码</a><a class="btn secondary" href="/">返回首页</a></div>
+  </div>
+</div>
+<script src="/app.js"></script>
+<script>
+async function init() {
+  try {
+    const s = await api('/api/status');
+    if (s.api_base_url) el('url').value = s.api_base_url;
+    el('flip').value = String(s.display_flip || 0);
+    el('interval').value = s.next_interval_ms ? String(Math.round(s.next_interval_ms / 1000)) : '60';
+  } catch (err) { statusLine('msg', '读取配置失败：' + err.message, 'bad'); }
+}
+async function test() {
+  const url = el('url').value.trim();
+  if (!url) { alert('请先填写后端地址'); return; }
+  el('test').disabled = true;
+  statusLine('msg', '正在连接服务器…', '');
+  try {
+    const r = await api('/api/server/test', { method: 'POST', body: JSON.stringify({ api_base_url: url }) });
+    if (r.ok) statusLine('msg', '连接成功，服务器响应正常。', 'ok');
+    else statusLine('msg', '连接失败：' + (r.error || 'HTTP ' + r.http_status), 'bad');
+  } catch (err) { statusLine('msg', '测试失败：' + err.message, 'bad'); }
+  finally { el('test').disabled = false; }
+}
+async function save() {
+  const url = el('url').value.trim();
+  const interval = parseInt(el('interval').value || '60', 10);
+  if (!url) { alert('请填写后端地址'); return; }
+  el('save').disabled = true;
+  try {
+    const r = await api('/api/server', { method: 'POST', body: JSON.stringify({ api_base_url: url, display_flip: parseInt(el('flip').value, 10), next_interval_sec: interval }) });
+    statusLine('msg', r.restart ? '已保存，屏幕方向变更需要重启，设备将在几秒后重启。' : '已保存。设备将自动注册并显示配对码。', 'ok');
+    setTimeout(function () { location.href = '/pair'; }, r.restart ? 2500 : 1200);
+  } catch (err) {
+    statusLine('msg', '保存失败：' + err.message, 'bad');
+    el('save').disabled = false;
+  }
+}
+init();
+</script>
+</body>
+</html>

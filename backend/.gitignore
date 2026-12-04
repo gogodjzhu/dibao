@@ -1,0 +1,8 @@
+bin/
+data/
+*.db
+web/node_modules/
+web/dist/
+.build/
+.pio/
+sdkconfig.esp32s3

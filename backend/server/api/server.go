@@ -1,0 +1,140 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"dibao/backend/server/auth"
+	"dibao/backend/server/collector"
+	"dibao/backend/server/config"
+	"dibao/backend/server/interest"
+	"dibao/backend/server/stocks"
+	"dibao/backend/server/translate"
+	"gorm.io/gorm"
+)
+
+// Server 汇总 HTTP 处理器依赖。采集代理、兴趣评分和翻译都是后台服务，
+// API 只做鉴权、租户范围校验和持久化编排。
+type Server struct {
+	DB        *gorm.DB
+	Cfg       *config.Config
+	Auth      *auth.Manager
+	Collector *collector.Service
+	Interest  *interest.Service
+	Translate *translate.Service
+	Stocks    *stocks.Service
+	ImageDir  string
+	Limiter   *auth.Limiter
+}
+
+func NewServer(db *gorm.DB, cfg *config.Config, authMgr *auth.Manager, collectorSvc *collector.Service, interestSvc *interest.Service, translateSvc *translate.Service, imageDir string, limiter *auth.Limiter) *Server {
+	return &Server{
+		DB: db, Cfg: cfg, Auth: authMgr, Collector: collectorSvc,
+		Interest: interestSvc, Translate: translateSvc, ImageDir: imageDir, Limiter: limiter,
+	}
+}
+
+func (s *Server) Register(mux *http.ServeMux) {
+	s.registerPublic(mux)
+	s.registerUser(mux)
+	s.registerDevice(mux)
+	s.registerAdmin(mux)
+}
+
+func (s *Server) registerPublic(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/health", s.health)
+	mux.HandleFunc("GET /api/auth/config", s.authConfig)
+	mux.HandleFunc("POST /api/auth/register", s.mutating(s.register))
+	mux.HandleFunc("POST /api/auth/login", s.mutating(s.login))
+	mux.HandleFunc("POST /api/auth/logout", s.mutating(s.logout))
+	mux.HandleFunc("GET /n/{slug}", s.nfcRedirect)
+	mux.Handle("GET /image/", s.imageHandler())
+}
+
+func (s *Server) registerUser(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/me", s.Auth.RequireUser(s.me))
+	mux.HandleFunc("POST /api/me/password", s.Auth.RequireUser(s.mutating(s.changePassword)))
+	mux.HandleFunc("GET /api/overview", s.Auth.RequireUser(s.overview))
+	mux.HandleFunc("GET /api/feeds", s.Auth.RequireUser(s.listFeeds))
+	mux.HandleFunc("POST /api/feeds", s.Auth.RequireUser(s.mutating(s.createFeed)))
+	mux.HandleFunc("POST /api/feeds/preview", s.Auth.RequireUser(s.mutating(s.previewFeed)))
+	mux.HandleFunc("PATCH /api/feeds/{id}", s.Auth.RequireUser(s.mutating(s.updateFeed)))
+	mux.HandleFunc("DELETE /api/feeds/{id}", s.Auth.RequireUser(s.mutating(s.deleteFeed)))
+	mux.HandleFunc("POST /api/feeds/{id}/refresh", s.Auth.RequireUser(s.mutating(s.refreshFeed)))
+	mux.HandleFunc("GET /api/feeds/{id}/items", s.Auth.RequireUser(s.listFeedItems))
+	mux.HandleFunc("POST /api/feeds/{id}/cover", s.Auth.RequireUser(s.mutating(s.uploadFeedCover)))
+	mux.HandleFunc("DELETE /api/feeds/{id}/cover", s.Auth.RequireUser(s.mutating(s.deleteFeedCover)))
+	mux.HandleFunc("GET /api/devices", s.Auth.RequireUser(s.listDevices))
+	mux.HandleFunc("POST /api/devices/claim", s.Auth.RequireUser(s.mutating(s.claimDevice)))
+	mux.HandleFunc("PATCH /api/devices/{id}", s.Auth.RequireUser(s.mutating(s.updateDevice)))
+	mux.HandleFunc("POST /api/devices/{id}/unbind", s.Auth.RequireUser(s.mutating(s.unbindDevice)))
+	mux.HandleFunc("GET /api/interest", s.Auth.RequireUser(s.getInterest))
+	mux.HandleFunc("PUT /api/interest", s.Auth.RequireUser(s.mutating(s.updateInterest)))
+	mux.HandleFunc("GET /api/interest/status", s.Auth.RequireUser(s.interestStatus))
+	mux.HandleFunc("POST /api/interest/retry", s.Auth.RequireUser(s.mutating(s.retryInterest)))
+	mux.HandleFunc("POST /api/interest/rescore", s.Auth.RequireUser(s.mutating(s.rescoreInterest)))
+	mux.HandleFunc("GET /api/settings", s.Auth.RequireUser(s.getUserSettings))
+	mux.HandleFunc("PUT /api/settings", s.Auth.RequireUser(s.mutating(s.updateUserSettings)))
+}
+
+func (s *Server) registerDevice(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/device/register", s.deviceRegister)
+	mux.HandleFunc("GET /v1/device/me", s.deviceMe)
+	mux.HandleFunc("GET /v1/device/pairing", s.devicePairing)
+	mux.HandleFunc("POST /v1/device/pairing/refresh", s.devicePairingRefresh)
+	mux.HandleFunc("GET /v1/device/next", s.deviceNext)
+	mux.HandleFunc("POST /v1/device/rating", s.deviceRating)
+}
+
+func (s *Server) registerAdmin(mux *http.ServeMux) {
+	base := s.Cfg.Admin.Path
+	mux.HandleFunc("POST "+base+"/api/login", s.mutating(s.adminLogin))
+	mux.HandleFunc("POST "+base+"/api/logout", s.mutating(s.adminLogout))
+	mux.HandleFunc("GET "+base+"/api/me", s.Auth.RequireAdmin(s.adminMe))
+	mux.HandleFunc("GET "+base+"/api/overview", s.Auth.RequireAdmin(s.adminOverview))
+	mux.HandleFunc("GET "+base+"/api/users", s.Auth.RequireAdmin(s.adminUsers))
+	mux.HandleFunc("PATCH "+base+"/api/users/{id}", s.Auth.RequireAdmin(s.mutating(s.adminUpdateUser)))
+	mux.HandleFunc("GET "+base+"/api/invites", s.Auth.RequireAdmin(s.adminInvites))
+	mux.HandleFunc("POST "+base+"/api/invites", s.Auth.RequireAdmin(s.mutating(s.adminCreateInvite)))
+	mux.HandleFunc("DELETE "+base+"/api/invites/{id}", s.Auth.RequireAdmin(s.mutating(s.adminRevokeInvite)))
+	mux.HandleFunc("GET "+base+"/api/sources", s.Auth.RequireAdmin(s.adminSources))
+	mux.HandleFunc("PATCH "+base+"/api/sources/{id}", s.Auth.RequireAdmin(s.mutating(s.adminUpdateSource)))
+	mux.HandleFunc("POST "+base+"/api/sources/{id}/refresh", s.Auth.RequireAdmin(s.mutating(s.adminRefreshSource)))
+	mux.HandleFunc("DELETE "+base+"/api/sources/{id}", s.Auth.RequireAdmin(s.mutating(s.adminDeleteSource)))
+	mux.HandleFunc("GET "+base+"/api/sources/{id}/items", s.Auth.RequireAdmin(s.adminSourceItems))
+	mux.HandleFunc("GET "+base+"/api/config", s.Auth.RequireAdmin(s.adminGetConfig))
+	mux.HandleFunc("PUT "+base+"/api/config", s.Auth.RequireAdmin(s.mutating(s.adminPutConfig)))
+	mux.HandleFunc("GET "+base+"/api/proxies", s.Auth.RequireAdmin(s.adminProxies))
+	mux.HandleFunc("GET "+base+"/api/translation/status", s.Auth.RequireAdmin(s.adminTranslationStatus))
+	mux.HandleFunc("POST "+base+"/api/translation/retry", s.Auth.RequireAdmin(s.mutating(s.adminTranslationRetry)))
+	mux.HandleFunc("GET "+base+"/api/interest/status", s.Auth.RequireAdmin(s.adminInterestStatus))
+	mux.HandleFunc("POST "+base+"/api/interest/retry", s.Auth.RequireAdmin(s.mutating(s.adminInterestRetry)))
+	mux.HandleFunc("POST "+base+"/api/interest/rescore", s.Auth.RequireAdmin(s.mutating(s.adminInterestRescore)))
+	mux.HandleFunc("GET "+base+"/api/devices", s.Auth.RequireAdmin(s.adminDevices))
+	mux.HandleFunc("POST "+base+"/api/devices/{id}/unbind", s.Auth.RequireAdmin(s.mutating(s.adminUnbindDevice)))
+	mux.HandleFunc("GET "+base+"/api/audit", s.Auth.RequireAdmin(s.adminAudit))
+	mux.HandleFunc("GET "+base+"/api/jobs", s.Auth.RequireAdmin(s.adminJobs))
+}
+
+// mutating 拒绝跨站写请求；浏览器同源请求通常带 Origin，跨站则一定带。
+func (s *Server) mutating(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if !auth.SameOrigin(r) {
+				writeError(w, http.StatusForbidden, "cross_origin", "不允许跨站请求")
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func bearerToken(r *http.Request) string {
+	raw := r.Header.Get("Authorization")
+	if !strings.HasPrefix(raw, "Bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(raw, "Bearer "))
+}

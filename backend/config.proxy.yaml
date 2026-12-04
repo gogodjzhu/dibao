@@ -1,0 +1,12 @@
+# dibao proxy：主动连接 server，抓取 RSS/图片并执行翻译任务。
+mode: proxy
+
+proxy:
+  server_url: http://localhost:8088
+  id: proxy-01
+  token: "replace-with-your-shared-token"
+  concurrency: 4
+  state_dir: data/proxy-node
+  max_cache_mb: 128
+  # 生产保持 false；本地联调可在 config.proxy.local.example.yaml 中放开。
+  allow_private: false

@@ -1,0 +1,53 @@
+# dibao server：多租户管理、调度、存储与页面服务。
+mode: server
+
+admin:
+  # 隐藏管理入口；部署时改成只有管理员知道的路径。
+  path: /ops-7f3a
+  username: admin
+  # 生产环境务必修改；也可以用 bcrypt 哈希（$2 开头）。
+  password: change-me-now
+
+database:
+  driver: sqlite
+  dsn: data/dibao-server.db
+
+server:
+  host: 0.0.0.0
+  port: 8088
+  # 设备二维码/NFC 使用的对外根地址；留空时按请求 Host 推导。
+  public_url: ""
+  cookie_secure: false
+  # 本地排障可打开 /debug/pprof；生产保持 false。
+  debug: false
+
+auth:
+  session_days: 30
+  invite_required: true
+
+# 采集由 proxy 执行；server 不直接访问 RSS。
+openapi:
+  proxies:
+    - id: proxy-01
+      token: "replace-with-your-shared-token"
+
+rss:
+  fetch_interval_minutes: 15
+  image_width: 320
+  image_height: 240
+  max_age_hours: 72
+  image_resize_filter: catmullrom
+  # 生产保持 false；本地联调可在 config.local.example.yaml 中放开。
+  allow_private: false
+
+interest:
+  model: "~typesafe/jev-latest"
+  # 从 OpenRouter 控制台获取；不写入数据库或管理页响应。
+  api_key: ""
+  timeout_seconds: 30
+  concurrency: 2
+
+stocks:
+  enabled: false
+  refresh_seconds: 30
+  symbols: []

@@ -1,0 +1,146 @@
+export interface User {
+  id: number;
+  email: string;
+  display_name: string;
+}
+
+export interface UserSettings {
+  interest_preferences: string;
+  interest_threshold: number;
+  translation_display: boolean;
+  updated_at?: string;
+}
+
+export interface AuthPayload {
+  user: User;
+  settings: UserSettings;
+}
+
+export interface Feed {
+  id: number;
+  source_id: number;
+  name: string;
+  source_name: string;
+  alias: string;
+  url: string;
+  site_url: string;
+  description: string;
+  enabled: boolean;
+  source_enabled: boolean;
+  interest_filter_enabled: boolean;
+  cover_url: string;
+  created_at: string;
+  last_success_at?: string | null;
+  last_error_at?: string | null;
+  last_error: string;
+  next_fetch_at?: string | null;
+  fetch_state: string;
+  item_count: number;
+  today_count: number;
+}
+
+export interface Device {
+  id: number;
+  device_id: string;
+  name: string;
+  model: string;
+  firmware_version: string;
+  status: string;
+  online: boolean;
+  last_seen?: string | null;
+  bound_at?: string | null;
+  created_at: string;
+  nfc_slug: string;
+  nfc_url: string;
+  current_item_id?: number | null;
+  current_title: string;
+}
+
+export interface Counts {
+  subscriptions: number;
+  devices: number;
+  devices_online: number;
+  items_today: number;
+  ratings: number;
+  nfc_opens: number;
+}
+
+export interface RecentItem {
+  id: number;
+  title: string;
+  source: string;
+  published_at?: string | null;
+  created_at: string;
+}
+
+export interface InterestStatus {
+  configured: boolean;
+  model: string;
+  paused: boolean;
+  last_success_at?: string | null;
+  last_error: string;
+  pending: number;
+  processing: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface Overview {
+  user: User;
+  counts: Counts;
+  feeds: Feed[];
+  devices: Device[];
+  recent: RecentItem[];
+  interest: InterestStatus;
+  server_time: string;
+}
+
+export interface FeedItem {
+  id: number;
+  title: string;
+  original_title: string;
+  translated_title: string;
+  url: string;
+  published_at?: string | null;
+  created_at: string;
+  image_url: string;
+  interest_score?: number | null;
+  interest_status: string;
+  interest_stale: boolean;
+  interest_model: string;
+  interest_confidence?: number | null;
+  interest_scored_at?: string | null;
+  interest_error: string;
+}
+
+export interface FeedItemList {
+  items: FeedItem[];
+  total: number;
+  has_more: boolean;
+  policy: string;
+  threshold: number;
+  interest_filter_enabled: boolean;
+}
+
+export interface PreviewItem {
+  title: string;
+  url: string;
+  published_at?: string | null;
+}
+
+export interface FeedPreview {
+  url: string;
+  title: string;
+  description: string;
+  items: PreviewItem[];
+  item_count: number;
+}
+
+export interface InterestView {
+  preferences: string;
+  threshold: number;
+  configured: boolean;
+  model: string;
+  status: InterestStatus;
+  filtered_feeds: number;
+}

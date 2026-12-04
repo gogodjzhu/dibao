@@ -1,0 +1,54 @@
+menu "Dibao Display Configuration"
+
+config WIFI_AP_SSID
+    string "WiFi AP SSID"
+    default "Dibao"
+    help
+        SSID for the WiFi AP mode (config portal).
+
+config WIFI_AP_PASSWORD
+    string "WiFi AP Password"
+    default "dibao1234"
+    help
+        Password for the WiFi AP mode. Must be at least 8 characters.
+
+config WIFI_CONNECT_TIMEOUT_SEC
+    int "WiFi connection timeout (seconds)"
+    default 60
+    range 10 300
+    help
+        Timeout for WiFi connection in STA mode.
+
+config FIRMWARE_VERSION
+    int "Firmware version"
+    default 1
+    help
+        固件发布版本，仅用于展示和后端登记。
+
+config DEVICE_MODEL
+    string "Device model"
+    default "dibao-esp32s3"
+    help
+        上报给后端的设备型号，便于管理端区分硬件批次。
+
+config DEFAULT_SERVER_URL
+    string "Default backend URL"
+    default ""
+    help
+        首次配网页面的默认后端根地址，例如 http://192.168.1.10:8088。
+        留空时由用户在配网页填写。
+
+config DEFAULT_WIFI_SSID
+    string "Factory WiFi SSID"
+    default ""
+    help
+        仅用于出厂预置或产线测试；首次启动且没有保存配置时写入。
+        日常使用应在配网页面设置 WiFi。
+
+config DEFAULT_WIFI_PASSWORD
+    string "Factory WiFi password"
+    default ""
+    help
+        与 Factory WiFi SSID 配套使用，仅用于出厂预置。
+
+endmenu

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>恢复出厂 · dibao</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header><div class="logo">d</div><div><h1>恢复出厂</h1><div class="sub">清除全部本地配置</div></div></header>
+  <nav><a href="/">首页</a><a href="/wifi">WiFi</a><a href="/server">服务器</a><a href="/pair">绑定</a><a href="/status">状态</a></nav>
+  <div class="card">
+    <h2>确认操作</h2>
+    <div class="statusbar bad">这会清除 WiFi、服务器地址、设备令牌和绑定状态。设备将重启并重新进入配网模式。已绑定的设备需要在用户平台解绑后才能重新绑定。</div>
+    <form method="POST" action="/api/reset">
+      <div class="row"><button class="danger" type="submit">确认恢复出厂</button><a class="btn secondary" href="/">取消</a></div>
+    </form>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dibao 设备配网</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header><div class="logo">d</div><div><h1>dibao</h1><div class="sub">设备配网与绑定</div></div></header>
+  <nav>
+    <a class="active" href="/">首页</a>
+    <a href="/wifi">WiFi</a>
+    <a href="/server">服务器</a>
+    <a href="/pair">绑定</a>
+    <a href="/status">状态</a>
+  </nav>
+
+  <div class="card">
+    <h2>设备状态</h2>
+    <div class="grid">
+      <div class="tile"><div class="k">WiFi</div><div class="v"><span id="wifi">—</span></div></div>
+      <div class="tile"><div class="k">IP 地址</div><div class="v" id="ip">—</div></div>
+      <div class="tile"><div class="k">后端</div><div class="v" id="server">—</div></div>
+      <div class="tile"><div class="k">绑定</div><div class="v"><span id="bind" class="badge">—</span></div></div>
+      <div class="tile"><div class="k">设备 ID</div><div class="v" id="device">—</div></div>
+      <div class="tile"><div class="k">硬件 ID</div><div class="v" id="hardware">—</div></div>
+    </div>
+    <div id="ap" class="statusbar hidden"></div>
+    <div id="hint" class="statusbar">正在读取设备状态…</div>
+  </div>
+
+  <div class="card" id="pair-card" style="display:none">
+    <h2>等待绑定</h2>
+    <div class="muted center">在用户平台输入下面的配对码</div>
+    <div class="code" id="code">------</div>
+    <div class="muted center" id="pair-message">登录服务器后访问 /pair 输入配对码</div>
+    <div class="row">
+      <a class="btn" id="pair-link" href="/pair">查看绑定说明</a>
+      <button class="secondary" onclick="refreshCode()">刷新配对码</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>配网步骤</h2>
+    <ol class="steps">
+      <li>连接设备热点，打开本页面。热点名称见设备屏幕。</li>
+      <li>在 <a href="/wifi">WiFi</a> 页选择家庭/公司网络并保存。</li>
+      <li>在 <a href="/server">服务器</a> 页填写后端地址并测试连接。</li>
+      <li>把手机连回正常 WiFi，登录用户平台，在 <a href="/pair">绑定</a> 页输入配对码。</li>
+    </ol>
+    <div class="row">
+      <a class="btn" href="/wifi">配置 WiFi</a>
+      <a class="btn secondary" href="/server">配置服务器</a>
+      <a class="btn secondary" href="/reset">恢复出厂</a>
+    </div>
+  </div>
+  <div class="footer">dibao · ESP32-S3</div>
+</div>
+<script src="/app.js"></script>
+<script>
+async function refresh() {
+  try {
+    const s = await api('/api/status');
+    setText('wifi', wifiState(s.wifi_status) + (s.ssid ? ' · ' + s.ssid : ''));
+    setText('ip', s.ip || (s.wifi_mode === 1 ? '192.168.4.1' : '—'));
+    setText('server', s.api_base_url || '未配置');
+    setText('device', s.device_id || '未注册');
+    setText('hardware', s.hardware_id || '—');
+    const p = s.pairing || {};
+    if (p.state === 'bound') {
+      setBadge('bind', '已绑定', 'ok');
+      show('pair-card', false);
+      setText('hint', (p.user_name ? '已绑定用户：' + p.user_name : '设备已绑定') + (s.title ? ' · 当前内容：' + s.title : ''));
+      el('hint').className = 'statusbar ok';
+    } else if (p.state === 'pairing') {
+      setBadge('bind', '等待绑定', 'warn');
+      show('pair-card', true);
+      setText('code', p.pairing_code || '------');
+      setText('pair-message', p.message || '登录用户平台后输入配对码');
+      if (p.server_url && p.pairing_code) el('pair-link').href = p.server_url + '/pair?code=' + encodeURIComponent(p.pairing_code);
+      setText('hint', '设备已连接服务器，正在等待绑定');
+      el('hint').className = 'statusbar';
+    } else if (p.state === 'registering') {
+      setBadge('bind', '注册中', 'warn');
+      show('pair-card', false);
+      setText('hint', p.message || '正在向服务器注册设备…');
+      el('hint').className = 'statusbar';
+    } else if (p.state === 'error') {
+      setBadge('bind', '需要处理', 'bad');
+      show('pair-card', false);
+      setText('hint', p.message || '设备绑定异常');
+      el('hint').className = 'statusbar bad';
+    } else {
+      setBadge('bind', p.state === 'setup' ? '待配置' : '离线', '');
+      show('pair-card', false);
+      setText('hint', p.message || '请先连接 WiFi 并配置服务器');
+      el('hint').className = 'statusbar';
+    }
+    if (s.wifi_mode === 1 && s.ap_ssid) {
+      el('ap').classList.remove('hidden');
+      el('ap').textContent = '配网热点：' + s.ap_ssid + ' · 本页地址 192.168.4.1';
+      el('ap').className = 'statusbar';
+    } else {
+      show('ap', false);
+    }
+  } catch (err) {
+    setText('hint', '读取状态失败：' + err.message);
+    el('hint').className = 'statusbar bad';
+  }
+}
+async function refreshCode() {
+  try { await api('/api/pairing/refresh', { method: 'POST', body: '{}' }); await refresh(); }
+  catch (err) { alert('刷新失败：' + err.message); }
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

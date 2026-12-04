@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>绑定设备 · dibao</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="wrap">
+  <header><div class="logo">d</div><div><h1>绑定设备</h1><div class="sub">在用户平台确认设备归属</div></div></header>
+  <nav><a href="/">首页</a><a href="/wifi">WiFi</a><a href="/server">服务器</a><a class="active" href="/pair">绑定</a><a href="/status">状态</a></nav>
+
+  <div class="card">
+    <h2>当前状态</h2>
+    <div id="state" class="statusbar">读取中…</div>
+    <div class="code" id="code">------</div>
+    <div class="muted center" id="message">登录用户平台后输入配对码</div>
+    <div class="row">
+      <button class="secondary" onclick="refreshCode()">刷新配对码</button>
+      <button class="secondary" onclick="copyCode()">复制配对码</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>绑定步骤</h2>
+    <ol class="steps">
+      <li>确认设备已连接 WiFi 并完成服务器注册。</li>
+      <li>把手机连回正常 WiFi（不要停留在设备热点）。</li>
+      <li>打开用户平台，登录或注册账号。</li>
+      <li>进入「设备」页，输入上面的 6 位配对码并命名设备。</li>
+    </ol>
+    <div class="link-box muted" id="link" style="margin-top:12px">等待服务器地址…</div>
+    <div class="row"><a class="btn" id="open" href="#" target="_blank" rel="noreferrer">打开用户平台</a></div>
+  </div>
+  <div class="footer">配对码 10 分钟内有效；过期后可在本页刷新。</div>
+</div>
+<script src="/app.js"></script>
+<script>
+let current = null;
+async function refresh() {
+  try {
+    current = await api('/api/pairing');
+    const p = current;
+    if (p.state === 'bound') {
+      statusLine('state', '设备已绑定' + (p.user_name ? '：' + p.user_name : ''), 'ok');
+      setText('code', '✓');
+      setText('message', p.device_name ? '设备名称：' + p.device_name : '可以开始使用');
+      show('open', false);
+    } else if (p.state === 'pairing') {
+      statusLine('state', '等待绑定', '');
+      setText('code', p.pairing_code || '------');
+      setText('message', p.message || '在用户平台输入配对码');
+      if (p.server_url && p.pairing_code) {
+        const url = p.server_url + '/pair?code=' + encodeURIComponent(p.pairing_code);
+        setText('link', url);
+        const open = el('open'); open.href = url; open.style.display = '';
+      }
+    } else if (p.state === 'registering') {
+      statusLine('state', p.message || '正在注册设备…', '');
+      setText('code', '------');
+    } else if (p.state === 'error') {
+      statusLine('state', p.message || '绑定异常', 'bad');
+      setText('code', '------');
+    } else {
+      statusLine('state', p.message || '请先完成 WiFi 和服务器配置', '');
+      setText('code', '------');
+    }
+  } catch (err) {
+    statusLine('state', '读取失败：' + err.message, 'bad');
+  }
+}
+async function refreshCode() {
+  try { await api('/api/pairing/refresh', { method: 'POST', body: '{}' }); setTimeout(refresh, 800); }
+  catch (err) { alert('刷新失败：' + err.message); }
+}
+function copyCode() {
+  if (!current || !current.pairing_code) { alert('还没有配对码'); return; }
+  copyText(current.pairing_code).then(function () { alert('配对码已复制'); });
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# 与 config.local.example.yaml 配套的本地 proxy。
+mode: proxy
+proxy:
+  server_url: http://localhost:8088
+  id: proxy-01
+  token: "local-dev-token"
+  concurrency: 4
+  state_dir: data/proxy-local
+  max_cache_mb: 128
+  allow_private: true

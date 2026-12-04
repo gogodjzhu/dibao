@@ -1,0 +1,21 @@
+.pio/
+.build/
+.vscode/
+sdkconfig.esp32s3
+backend/bin/
+backend/data/
+backend/web/node_modules/
+backend/web/dist/
+*.db
+
+# 本地/联调配置，不提交真实密钥
+backend/config.local.yaml
+backend/config.debug*.yaml
+backend/config.e2e*.yaml
+backend/config.final.yaml
+backend/config.pair.yaml
+backend/config.verify.yaml
+backend/config.proxy.debug*.yaml
+backend/config.proxy.e2e*.yaml
+backend/config.proxy.final.yaml
+backend/config.proxy.local.yaml

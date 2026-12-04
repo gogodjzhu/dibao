@@ -1,0 +1,39 @@
+# 本地联调示例：允许私网 RSS、打开 pprof、代理 token 使用固定开发值。
+# 复制为 config.local.yaml 后按需修改；不要把真实密钥提交到仓库。
+mode: server
+admin:
+  path: /ops-local
+  username: admin
+  password: local-dev-password
+database:
+  driver: sqlite
+  dsn: data/dibao-local.db
+server:
+  host: 0.0.0.0
+  port: 8088
+  public_url: ""
+  cookie_secure: false
+  debug: true
+auth:
+  session_days: 30
+  invite_required: true
+openapi:
+  proxies:
+    - id: proxy-01
+      token: "local-dev-token"
+rss:
+  fetch_interval_minutes: 5
+  image_width: 320
+  image_height: 240
+  max_age_hours: 72
+  image_resize_filter: catmullrom
+  allow_private: true
+interest:
+  model: "~typesafe/jev-latest"
+  api_key: ""
+  timeout_seconds: 30
+  concurrency: 2
+stocks:
+  enabled: false
+  refresh_seconds: 30
+  symbols: []
