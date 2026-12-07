@@ -1,82 +1,100 @@
 import { useState } from 'react';
-import { App as AntApp, Alert, Button, Card, Form, Input, Result, Space, Typography } from 'antd';
-import { LinkOutlined } from '@ant-design/icons';
+import { App as AntApp, Alert, Button, Card, Result, Space, Spin, Tag, Typography } from 'antd';
+import { CheckCircleFilled, LinkOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
+import { useAuth } from '../auth';
 import type { Device } from '../types';
 
 const { Text, Paragraph } = Typography;
 
 export function PairPage() {
   const { message } = AntApp.useApp();
+  const { user } = useAuth();
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const initialCode = (params.get('code') ?? '').toUpperCase();
-  const [device, setDevice] = useState<Device | null>(null);
+  const code = (params.get('code') ?? '').trim().toUpperCase();
   const [loading, setLoading] = useState(false);
-  const [form] = Form.useForm<{ code: string; name: string }>();
+  const [error, setError] = useState('');
+  const [device, setDevice] = useState<Device | null>(null);
 
-  async function claim(values: { code: string; name?: string }) {
+  async function confirm() {
+    if (!/^\d{6}$/.test(code)) {
+      setError('配对码应为 6 位数字');
+      return;
+    }
     setLoading(true);
+    setError('');
     try {
-      const result = await api.claimDevice(values.code.trim(), values.name?.trim() ?? '');
+      const result = await api.claimDevice(code, '');
       setDevice(result);
       message.success('设备绑定成功');
     } catch (err) {
-      message.error(err instanceof ApiError ? err.message : '绑定失败');
+      setError(err instanceof ApiError ? err.message : '绑定失败，请稍后重试');
     } finally {
       setLoading(false);
     }
   }
 
-  return (
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
-      <Card style={{ width: '100%', maxWidth: 520 }}>
-        {device ? (
+  if (device) {
+    return (
+      <div className="pair-shell">
+        <Card className="pair-card">
           <Result
             status="success"
-            title="设备绑定成功"
-            subTitle={`${device.name || device.device_id} 已绑定到你的账号，设备会自动开始拉取内容。`}
+            title="绑定成功"
+            subTitle={`${device.name || device.device_id} 已加入你的账号，设备会自动开始拉取内容。`}
             extra={[
               <Button type="primary" key="devices" onClick={() => navigate('/devices')}>查看设备</Button>,
               <Button key="home" onClick={() => navigate('/')}>返回首页</Button>,
             ]}
           />
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pair-shell">
+      <Card className="pair-card">
+        <div className="pair-mark"><SafetyCertificateOutlined /></div>
+        <Paragraph type="secondary" className="pair-kicker">dibao</Paragraph>
+        <Typography.Title level={3} className="pair-title">绑定这台设备？</Typography.Title>
+        <Paragraph type="secondary" className="pair-lede">
+          确认后，设备内容会显示在你的账号下。
+        </Paragraph>
+
+        <div className="pair-device">
+          <div className="pair-device-icon"><LinkOutlined /></div>
+          <div>
+            <Text strong>ESP32-S3 显示设备</Text>
+            <div className="pair-device-sub">配对码 {code || '—'}</div>
+          </div>
+          <Tag color="orange">待绑定</Tag>
+        </div>
+
+        <div className="pair-bound-user">
+          已登录 <Text strong>{user?.email}</Text>
+        </div>
+
+        {error && <Alert type="error" showIcon message={error} style={{ marginTop: 16 }} />}
+
+        {loading ? (
+          <div className="pair-loading"><Spin /><Text type="secondary">正在绑定设备…</Text></div>
         ) : (
-          <>
-            <div style={{ textAlign: 'center', marginBottom: 20 }}>
-              <LinkOutlined style={{ fontSize: 34, color: '#1677ff' }} />
-              <Typography.Title level={3} style={{ marginTop: 10, marginBottom: 4 }}>绑定 dibao 设备</Typography.Title>
-              <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-                设备屏幕会显示 6 位配对码。确认手机已连回正常 WiFi，再在这里完成绑定。
-              </Paragraph>
-            </div>
-            <Form
-              form={form}
-              layout="vertical"
-              initialValues={{ code: initialCode }}
-              onFinish={claim}
-            >
-              <Form.Item name="code" label="配对码" rules={[{ required: true, len: 6, message: '请输入 6 位配对码' }]}>
-                <Input size="large" maxLength={6} placeholder="6 位数字" style={{ letterSpacing: 8, fontSize: 22 }} />
-              </Form.Item>
-              <Form.Item name="name" label="设备名称（可选）">
-                <Input size="large" maxLength={32} placeholder="例如：书桌屏" />
-              </Form.Item>
-              <Space direction="vertical" style={{ width: '100%' }}>
-                <Button type="primary" htmlType="submit" block size="large" loading={loading}>绑定设备</Button>
-                <Button block onClick={() => navigate('/devices')}>返回设备列表</Button>
-              </Space>
-            </Form>
-            <Alert
-              style={{ marginTop: 20 }}
-              type="info"
-              showIcon
-              message="没有配对码？"
-              description="在设备配网页的「绑定」页可以查看和刷新配对码；配对码 10 分钟内有效。"
-            />
-          </>
+          <Space direction="vertical" size={10} style={{ width: '100%', marginTop: 18 }}>
+            <Button type="primary" size="large" block onClick={() => void confirm()}>
+              确认绑定
+            </Button>
+            <Button size="large" block onClick={() => navigate('/devices')}>
+              取消
+            </Button>
+          </Space>
         )}
+
+        <div className="pair-footnote">
+          <CheckCircleFilled style={{ color: '#52c41a' }} /> 配对码由设备屏幕显示，10 分钟内有效
+        </div>
       </Card>
     </div>
   );

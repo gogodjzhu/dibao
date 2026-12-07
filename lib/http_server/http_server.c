@@ -14,6 +14,7 @@
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
+#include <sdkconfig.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <stdio.h>
@@ -69,6 +70,8 @@ static esp_err_t serve_file(httpd_req_t *req, const char *name)
     const char *ext = strrchr(name, '.');
     httpd_resp_set_type(req, ext && strcmp(ext, ".js") == 0 ? "application/javascript"
         : ext && strcmp(ext, ".css") == 0 ? "text/css" : "text/html; charset=UTF-8");
+    /* 固件升级后避免浏览器继续使用旧门户页面。 */
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
     char buffer[768];
     size_t size;
     esp_err_t err = ESP_OK;
@@ -288,6 +291,10 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "hardware_id", pairing.hardware_id);
     cJSON_AddStringToObject(root, "device_id", config.device_id);
     cJSON_AddStringToObject(root, "api_base_url", config.api_base_url);
+    char firmware[16];
+    snprintf(firmware, sizeof(firmware), "v%d", CONFIG_FIRMWARE_VERSION);
+    cJSON_AddStringToObject(root, "firmware", firmware);
+    cJSON_AddStringToObject(root, "model", CONFIG_DEVICE_MODEL);
     cJSON_AddNumberToObject(root, "display_flip", config.display_flip);
     cJSON_AddNumberToObject(root, "next_interval_ms", config.next_interval_ms);
     cJSON_AddStringToObject(root, "config_state", app_config_state_name(config_status.state));
@@ -307,6 +314,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "network_busy", app.network_busy);
     cJSON_AddNumberToObject(root, "item_id", app.item.id);
     cJSON_AddStringToObject(root, "title", app.item.title);
+    cJSON_AddStringToObject(root, "published_at", app.item.published_at);
     cJSON_AddNumberToObject(root, "content_outcome", app.outcome);
     cJSON_AddStringToObject(root, "last_error", esp_err_to_name(app.last_error));
     cJSON_AddNumberToObject(root, "last_http_status", app.last_http_status);
@@ -320,10 +328,13 @@ static esp_err_t status_handler(httpd_req_t *req)
 
 static httpd_uri_t s_routes[] = {
     {.uri = "/", .method = HTTP_GET, .handler = root_handler},
-    {.uri = "/wifi", .method = HTTP_GET, .handler = page_handler, .user_ctx = "wifi.html"},
-    {.uri = "/server", .method = HTTP_GET, .handler = page_handler, .user_ctx = "server.html"},
-    {.uri = "/pair", .method = HTTP_GET, .handler = page_handler, .user_ctx = "pair.html"},
-    {.uri = "/status", .method = HTTP_GET, .handler = page_handler, .user_ctx = "status.html"},
+    /* 单页门户：所有入口都返回同一个 index.html，由前端根据路径切换 Tab。 */
+    {.uri = "/wifi", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
+    {.uri = "/server", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
+    {.uri = "/settings", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
+    {.uri = "/pair", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
+    {.uri = "/status", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
+    {.uri = "/reset", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
     {.uri = "/api/wifi/scan", .method = HTTP_GET, .handler = wifi_scan_handler},
     {.uri = "/api/wifi", .method = HTTP_POST, .handler = wifi_save_handler},
     {.uri = "/api/server", .method = HTTP_POST, .handler = server_save_handler},
@@ -333,7 +344,6 @@ static httpd_uri_t s_routes[] = {
     {.uri = "/api/reconnect", .method = HTTP_POST, .handler = reconnect_handler},
     {.uri = "/reconnect", .method = HTTP_GET, .handler = reconnect_handler},
     {.uri = "/api/reset", .method = HTTP_POST, .handler = reset_handler},
-    {.uri = "/reset", .method = HTTP_GET, .handler = page_handler, .user_ctx = "reset.html"},
     {.uri = "/api/status", .method = HTTP_GET, .handler = status_handler},
     {.uri = "/*", .method = HTTP_GET, .handler = static_handler},
 };

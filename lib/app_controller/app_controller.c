@@ -291,8 +291,7 @@ static void handle_register(network_result_t *result, int64_t now)
         snprintf(s_app.pairing.server_url, sizeof(s_app.pairing.server_url), "%s", config.api_base_url);
         s_app.pairing.user_name[0] = '\0';
         s_app.pairing.device_name[0] = '\0';
-        ESP_LOGI(TAG, "设备已注册 %s，配对码 %s，等待网页绑定",
-                 result->reg.device_id, result->reg.pairing_code);
+        ESP_LOGI(TAG, "设备已注册 %s，等待网页绑定", result->reg.device_id);
         set_link(APP_LINK_PAIRING, "等待用户在网页绑定");
         publish_pairing();
         show_link_screen();

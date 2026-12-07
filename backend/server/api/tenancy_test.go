@@ -90,7 +90,7 @@ func nextFor(t *testing.T, s *Server, token string) (*httptest.ResponseRecorder,
 }
 
 func TestDeviceNextIsTenantScoped(t *testing.T) {
-	s, db, _, _, itemA, itemB := setupTenancy(t)
+	s, _, _, _, itemA, itemB := setupTenancy(t)
 	rec, payload := nextFor(t, s, "token-a")
 	if rec.Code != http.StatusOK || payload.ItemID != itemA.ID {
 		t.Fatalf("A should receive A item, got status=%d payload=%+v", rec.Code, payload)
@@ -99,11 +99,10 @@ func TestDeviceNextIsTenantScoped(t *testing.T) {
 	if rec.Code != http.StatusOK || payload.ItemID != itemB.ID {
 		t.Fatalf("B should receive B item, got status=%d payload=%+v", rec.Code, payload)
 	}
-	// 清空曝光后 A 仍然不会看到 B 的条目。
-	db.Where("1 = 1").Delete(&models.DeviceItemView{})
+	// 全部看过后走历史兜底，仍只返回 A 自己的条目，不能永久 204。
 	rec, payload = nextFor(t, s, "token-a")
 	if rec.Code != http.StatusOK || payload.ItemID != itemA.ID {
-		t.Fatalf("A must not receive B item, got status=%d payload=%+v", rec.Code, payload)
+		t.Fatalf("A history fallback must return own item, got status=%d payload=%+v", rec.Code, payload)
 	}
 }
 

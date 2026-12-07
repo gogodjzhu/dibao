@@ -79,11 +79,13 @@ python3 tools/check_firmware.py
 
 ## 门户接口
 
+门户是单页应用：`/`、`/wifi`、`/settings`、`/pair`、`/status` 都返回同一个 `index.html`，由底部 Tab 切换；`/server` 是 `/settings` 的兼容别名。
+
 | 路径 | 说明 |
 | --- | --- |
-| `GET /` | 状态首页 |
-| `GET /wifi` / `POST /api/wifi` | WiFi 配置；`GET /api/wifi/scan` 扫描 |
-| `GET /server` / `POST /api/server` | 后端地址、翻转、轮播间隔 |
+| `GET /` | 状态页 |
+| `GET /wifi` / `POST /api/wifi` | 网络页；`GET /api/wifi/scan` 扫描 |
+| `GET /settings` / `POST /api/server` | 设置页：后端地址、翻转、轮播间隔一次保存 |
 | `POST /api/server/test` | 设备侧请求 `/v1/health` 测试连通性 |
 | `GET /pair` / `GET /api/pairing` | 配对码与绑定状态 |
 | `POST /api/pairing/refresh` | 刷新配对码 |

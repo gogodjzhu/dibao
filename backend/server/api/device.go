@@ -301,6 +301,22 @@ const pickItemSelect = `
 	ORDER BY COALESCE(items.published_at, items.created_at) DESC, items.id DESC
 	LIMIT 1`
 
+// pickHistorySelect 是全部看过的兜底：放宽时间并选择最久未展示的条目，
+// 不能继续排除 device_item_views，否则设备轮播完一轮后会永久返回 204。
+const pickHistorySelect = `
+	SELECT items.* FROM items
+	JOIN sources s ON s.id = items.source_id
+	JOIN subscriptions sub ON sub.source_id = s.id AND sub.user_id = ? AND sub.enabled = ?
+	JOIN device_item_views v ON v.item_id = items.id AND v.device_id = ?
+	LEFT JOIN user_item_interests ui ON ui.item_id = items.id AND ui.user_id = ?
+	WHERE s.enabled = ?
+	  AND COALESCE(items.published_at, items.created_at) <= ?
+	  AND COALESCE(items.published_at, items.created_at) > ?
+	  AND (sub.interest_filter_enabled = ? OR
+	       (ui.status = ? AND ui.policy = ? AND ui.score >= ? AND ui.score <= 5))
+	ORDER BY v.last_shown_at ASC, items.id ASC
+	LIMIT 1`
+
 func (s *Server) pickItem(device *models.Device, userID uint, settings models.AppSettings, userSettings models.UserSettings, now time.Time, maxAge time.Duration) (*models.Item, error) {
 	policy := interest.CurrentPolicy(userSettings, settings.InterestModel)
 	lower := now.Add(-maxAge)
@@ -319,15 +335,15 @@ func (s *Server) pickItem(device *models.Device, userID uint, settings models.Ap
 	if item.ID != 0 {
 		return &item, nil
 	}
-	// 历史兜底只放宽时间，兴趣条件保持相同。
+	// 历史兜底只放宽时间，兴趣条件保持相同；此时必须允许已看过的条目。
 	item = models.Item{}
-	err = s.DB.Raw(pickItemSelect,
+	err = s.DB.Raw(pickHistorySelect,
 		userID, true,
+		device.DeviceID,
 		userID,
 		true,
 		now, now.Add(-100*365*24*time.Hour),
 		false, "succeeded", policy, userSettings.InterestThreshold,
-		device.DeviceID,
 	).Scan(&item).Error
 	if err != nil {
 		return nil, err

@@ -23,7 +23,7 @@ python3 tools/check_firmware.py
 - 字体运行期由 `lib/cjk_font` mmap 到 LVGL Tiny TTF；QR 依赖 `LV_USE_QRCODE=1` 与 `LV_USE_CANVAS=1`。
 - `lib/app_config` 只使用 schema 2（`config_v2`），不迁移旧项目键。配置变更序号 `app_config_generation()` 用于控制器重新注册。
 - 运行所有权：`app_controller` 独占 LVGL/字体/解码/屏幕；`network_worker` 唯一网络任务，只通过结果队列移交数据；`http_server` 只读写配置与快照。
-- 配网门户页面在 `data/www/`：`/`、`/wifi`、`/server`、`/pair`、`/status`、`/reset`。
+- 配网门户是 `data/www/` 下的单页应用：`/`、`/wifi`、`/settings`、`/pair`、`/status` 共用 `index.html`，底部 Tab 切换；`/server` 为设置页兼容别名。
 - 设备注册/配对：`POST /v1/device/register` → token + 6 位配对码；`GET /v1/device/pairing` 轮询；用户在网页输入配对码后设备收到 `bound`。
 - 设备 API 全部使用 `Authorization: Bearer <device_token>`；图片下载不携带令牌。
 - `src/CMakeLists.txt` 显式注册 `main.cpp`、`app_controller`、`http_server`；`lib/*/CMakeLists.txt` 注册组件。关闭 PlatformIO LDF，新增库必须注册组件。
