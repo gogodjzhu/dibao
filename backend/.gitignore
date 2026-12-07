@@ -5,4 +5,5 @@ web/node_modules/
 web/dist/
 .build/
 .pio/
+.local/
 sdkconfig.esp32s3
