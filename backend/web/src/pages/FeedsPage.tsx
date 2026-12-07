@@ -4,7 +4,7 @@ import {
   Switch, Table, Tag, Tooltip, Typography, Upload,
 } from 'antd';
 import type { UploadProps } from 'antd';
-import { DeleteOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, EyeOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api, ApiError } from '../api';
 import type { Feed, FeedItem, FeedPreview } from '../types';
@@ -15,7 +15,6 @@ function fetchTag(feed: Feed) {
   if (!feed.enabled) return <Tag>已停用</Tag>;
   if (feed.fetch_state === 'failed') return <Tooltip title={feed.last_error}><Tag color="red">采集失败</Tag></Tooltip>;
   if (feed.fetch_state === 'waiting') return <Tag color="orange">等待代理</Tag>;
-  if (feed.fetch_state === 'scheduled') return <Tag color="blue">已排期</Tag>;
   return <Tag color="green">正常</Tag>;
 }
 
@@ -29,6 +28,9 @@ export function FeedsPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm<{ url: string; name?: string; enabled: boolean; interest_filter_enabled: boolean }>();
+  const [editing, setEditing] = useState<Feed | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editForm] = Form.useForm<{ alias: string; enabled: boolean; interest_filter_enabled: boolean }>();
 
   const [itemsFeed, setItemsFeed] = useState<Feed | null>(null);
   const [items, setItems] = useState<FeedItem[]>([]);
@@ -88,7 +90,8 @@ export function FeedsPage() {
     try {
       await api.createFeed({
         url: values.url.trim(),
-        name: values.name?.trim() || preview?.title || undefined,
+        name: preview?.title || undefined,
+        alias: values.name?.trim() || undefined,
         enabled: values.enabled,
         interest_filter_enabled: values.interest_filter_enabled,
       });
@@ -101,6 +104,35 @@ export function FeedsPage() {
       message.error(err instanceof ApiError ? err.message : '添加失败');
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openEdit(feed: Feed) {
+    setEditing(feed);
+    editForm.setFieldsValue({
+      alias: feed.alias,
+      enabled: feed.enabled,
+      interest_filter_enabled: feed.interest_filter_enabled,
+    });
+  }
+
+  async function saveEdit() {
+    if (!editing) return;
+    const values = await editForm.validateFields();
+    setEditSaving(true);
+    try {
+      await api.updateFeed(editing.id, {
+        alias: values.alias.trim(),
+        enabled: values.enabled,
+        interest_filter_enabled: values.interest_filter_enabled,
+      });
+      message.success('订阅已更新');
+      setEditing(null);
+      await load();
+    } catch (err) {
+      message.error(err instanceof ApiError ? err.message : '保存失败');
+    } finally {
+      setEditSaving(false);
     }
   }
 
@@ -137,14 +169,10 @@ export function FeedsPage() {
       dataIndex: 'name',
       render: (_: unknown, feed: Feed) => (
         <Space direction="vertical" size={0}>
-          <Space size={6}><Text strong>{feed.name}</Text>{fetchTag(feed)}</Space>
+          <Space size={6}>{fetchTag(feed)}<Text strong>{feed.name}</Text></Space>
           <Text type="secondary" style={{ fontSize: 12 }}>{feed.source_name !== feed.name ? feed.source_name : feed.url}</Text>
         </Space>
       ),
-    },
-    {
-      title: 'URL', dataIndex: 'url', responsive: ['lg' as const],
-      render: (url: string) => <Text type="secondary" ellipsis style={{ maxWidth: 280, display: 'inline-block' }}>{url}</Text>,
     },
     {
       title: '启用', dataIndex: 'enabled', width: 70,
@@ -170,6 +198,7 @@ export function FeedsPage() {
       title: '操作', key: 'actions', width: 280,
       render: (_: unknown, feed: Feed) => (
         <Space size={4} wrap>
+          <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(feed)}>编辑</Button>
           <Button size="small" icon={<EyeOutlined />} onClick={() => void openItems(feed)}>条目</Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={() => void run(() => api.refreshFeed(feed.id), '已安排刷新')}>刷新</Button>
           <Upload {...uploadProps(feed)}><Button size="small" icon={<UploadOutlined />}>封面</Button></Upload>
@@ -215,7 +244,7 @@ export function FeedsPage() {
           <Space wrap>
             <Button icon={<SearchOutlined />} loading={previewLoading} onClick={() => void doPreview()}>预览并校验</Button>
           </Space>
-          <Form.Item name="name" label="显示名称（可选）" style={{ marginTop: 16 }}>
+          <Form.Item name="name" label="显示名称（可选）" extra="只影响你的订阅列表，不会修改共享源名称" style={{ marginTop: 16 }}>
             <Input placeholder="留空使用订阅源标题" maxLength={100} />
           </Form.Item>
           <Space size={24}>
@@ -234,6 +263,26 @@ export function FeedsPage() {
             />
           </Card>
         )}
+      </Modal>
+
+      <Modal
+        title="编辑订阅"
+        open={!!editing}
+        onCancel={() => setEditing(null)}
+        onOk={() => void saveEdit()}
+        okText="保存"
+        confirmLoading={editSaving}
+        destroyOnClose
+      >
+        <Form form={editForm} layout="vertical">
+          <Form.Item name="alias" label="显示名称" extra="留空时使用订阅源名称">
+            <Input placeholder={editing?.source_name || '订阅源名称'} maxLength={100} />
+          </Form.Item>
+          <Space size={24}>
+            <Form.Item name="enabled" label="启用" valuePropName="checked"><Switch /></Form.Item>
+            <Form.Item name="interest_filter_enabled" label="兴趣过滤" valuePropName="checked"><Switch /></Form.Item>
+          </Space>
+        </Form>
       </Modal>
 
       <Drawer
