@@ -1,5 +1,6 @@
 bin/
 data/
+.local/
 web/node_modules/
 web/dist/
 server/web/static/assets/*.map
