@@ -15,6 +15,7 @@ import {
 import zhCN from 'antd/locale/zh_CN';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, AuthProvider, RequireAuth } from './auth';
+import { ThemeSurface } from './ThemeSurface';
 import { useThemeMode } from './theme';
 import type { ThemeMode } from './theme';
 import { LoginPage } from './pages/LoginPage';
@@ -126,6 +127,7 @@ export default function App() {
   const algorithm = dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
   return (
     <ConfigProvider locale={zhCN} theme={{ algorithm, token: { colorPrimary: '#1677ff', borderRadius: 8, fontSize: 14 } }}>
+      <ThemeSurface dark={dark} />
       <AntApp>
         <BrowserRouter>
           <AuthProvider>

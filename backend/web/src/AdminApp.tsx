@@ -10,6 +10,7 @@ import zhCN from 'antd/locale/zh_CN';
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { adminBase } from './admin-api';
 import { AdminAuthProvider, RequireAdmin, useAdminAuth } from './admin-auth';
+import { ThemeSurface } from './ThemeSurface';
 import { useThemeMode } from './theme';
 import type { ThemeMode } from './theme';
 import { AdminLoginPage } from './pages/AdminLoginPage';
@@ -124,6 +125,7 @@ export default function AdminApp() {
   const algorithm = dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
   return (
     <ConfigProvider locale={zhCN} theme={{ algorithm, token: { colorPrimary: '#1677ff', borderRadius: 8, fontSize: 14 } }}>
+      <ThemeSurface dark={dark} />
       <AntApp>
         <BrowserRouter basename={adminBase}>
           <AdminAuthProvider>
