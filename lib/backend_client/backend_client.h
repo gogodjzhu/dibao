@@ -2,6 +2,7 @@
 #define BACKEND_CLIENT_H
 #include "content_item.h"
 #include "http_transport.h"
+#include "stock_snapshot.h"
 #include <stdbool.h>
 #ifdef __cplusplus
 extern "C" {
@@ -45,6 +46,8 @@ net_result_t backend_client_me(const app_config_t *config, backend_me_t *out);
 net_result_t backend_client_pairing(const app_config_t *config, backend_pairing_t *out);
 net_result_t backend_client_pairing_refresh(const app_config_t *config, backend_pairing_t *out);
 net_result_t backend_client_next(const app_config_t *config, content_item_t *out);
+/* 独立拉取用户关注列表的行情，与 next 内容轮播解耦。 */
+net_result_t backend_client_stocks(const app_config_t *config, stock_snapshot_t *out);
 net_result_t backend_client_rate(const app_config_t *config, uint32_t item_id, int rating);
 
 backend_next_result_t backend_client_classify_next(const net_result_t *result);

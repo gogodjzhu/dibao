@@ -23,8 +23,8 @@ python3 tools/check_firmware.py
 | --- | --- |
 | `main.cpp` | 进入纯 C 控制器；启动失败显示错误页 |
 | `app_controller` / `app_state` | 链接状态机、内容状态机、配对轮询、评分/重试 |
-| `network_worker` | 唯一网络任务：注册、me、配对轮询/刷新、next、rating、health |
-| `backend_client` / `content` | 设备 API、Bearer 头、JSON 内容模型 |
+| `network_worker` | 唯一网络任务：注册、me、配对轮询/刷新、next、stocks、rating、health |
+| `backend_client` / `content` / `stock_snapshot` | 设备 API、Bearer 头、JSON 内容模型、独立行情快照 |
 | `http_transport` | 有界 GET/POST，TLS 证书包，禁止自动重定向 |
 | `http_server` | 配网门户、状态 API、WiFi 扫描、服务器测试 |
 | `wifi` | STA/APSTA、动态热点名 `Dibao-XXXX`、运行时应用凭证、扫描 |
@@ -70,6 +70,7 @@ python3 tools/check_firmware.py
   └─ 手机连回正常 WiFi，登录用户平台，输入配对码或扫码
 设备
   └─ 轮询到 bound → 保存 token → GET /v1/device/next
+                                  └─ GET /v1/device/stocks（独立刷新本地行情缓存）
 ```
 
 - 设备不保存账号密码；token 就是设备登录凭证。
@@ -101,18 +102,21 @@ POST /v1/device/register   {hardware_id, model, firmware_version}
 GET  /v1/device/me         Bearer
 GET  /v1/device/pairing    Bearer → {status: pending|bound|expired, ...}
 POST /v1/device/pairing/refresh Bearer
-GET  /v1/device/next?size=N Bearer
+GET  /v1/device/next       Bearer
+GET  /v1/device/stocks     Bearer → {refresh_seconds, watch_count, stocks:[{code,name,change_pct}]}
 POST /v1/device/rating     Bearer {item_id, rating}
 ```
 
-`next` 支持 `item_id`、`title`、`image_url`、`source`、`published_at`、`age_sec`、`open_count`、可选 `stocks`。HTTP 204 表示暂无内容：保留画面、丢弃候选、30 秒后重试，不累计失败。图片必须是 320×240 JPEG，上限 32KiB；失败回退纯色标题。
+`next` 支持 `item_id`、`title`、`image_url`、`source`、`published_at`、`age_sec`、`open_count`。HTTP 204 表示暂无内容：保留画面、丢弃候选、30 秒后重试，不累计失败。图片必须是 320×240 JPEG，上限 32KiB；失败回退纯色标题。
+
+`stocks` 与内容轮播完全独立：设备绑定成功后立即拉取，之后按响应中的 `refresh_seconds`（最小 30 秒）刷新；`watch_count == 0` 时清空本地行情，`watch_count > 0` 但 `stocks` 为空时保留旧缓存。行情请求失败只退避重试，不计入内容连续失败重启计数。新行情在下一张内容渲染时应用。
 
 ## 显示与交互
 
 - 1.3/1.9 寸 ST7789 320×240；BOOT 键（GPIO0）单击下一条、双击评分（0～5 循环，5 秒无操作提交，0 分退出）。
 - 评分暂停轮播，提交反馈 1 秒后恢复；评分期间候选内容等待。
 - 配对页：标题、二维码、配对码、服务器地址、等待提示；二维码依赖 `LV_USE_QRCODE` 与 `LV_USE_CANVAS`。
-- 行情左栏逐条滚动，右侧时间+标题；蓝色竖线表示轮播进度。
+- 行情左栏逐条滚动，右侧时间+标题；蓝色竖线表示轮播进度。行情来自独立快照，刷新不阻塞内容轮播，新数据在下一张内容渲染时生效。
 - 支持 180° 翻转（`display_flip`，保存后重启生效）。
 
 ## 诊断

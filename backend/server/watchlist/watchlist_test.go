@@ -1,0 +1,186 @@
+package watchlist
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"dibao/backend/server/models"
+	"dibao/backend/server/quote"
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type fakeProvider struct {
+	quotes map[string]quote.Quote
+	err    error
+	calls  []string
+}
+
+func (f *fakeProvider) Fetch(_ context.Context, codes []string) (map[string]quote.Quote, []string, error) {
+	out := make(map[string]quote.Quote, len(codes))
+	var missing []string
+	for _, code := range codes {
+		if item, ok := f.quotes[code]; ok {
+			out[code] = item
+		} else {
+			missing = append(missing, code)
+		}
+	}
+	return out, missing, f.err
+}
+
+func (f *fakeProvider) FetchOne(_ context.Context, code string) (quote.Quote, error) {
+	f.calls = append(f.calls, code)
+	if f.err != nil {
+		return quote.Quote{}, f.err
+	}
+	item, ok := f.quotes[code]
+	if !ok {
+		return quote.Quote{}, quote.ErrNotFound
+	}
+	return item, nil
+}
+
+func newDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "watchlist.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.AutoMigrate(&models.UserStock{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return db
+}
+
+func provider() *fakeProvider {
+	return &fakeProvider{quotes: map[string]quote.Quote{
+		"sh600519": {Code: "sh600519", Name: "贵州茅台", ChangePct: 1.2},
+		"sz000001": {Code: "sz000001", Name: "平安银行", ChangePct: -0.3},
+		"hk00700":  {Code: "hk00700", Name: "腾讯控股", ChangePct: 2.0},
+	}}
+}
+
+func TestAddNormalizesAndValidates(t *testing.T) {
+	svc := New(newDB(t), provider())
+
+	item, price, err := svc.Add(context.Background(), 1, quote.MarketHK, "700")
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if item.Code != "hk00700" || item.Name != "腾讯控股" || item.UserID != 1 {
+		t.Fatalf("unexpected item: %+v", item)
+	}
+	if price.ChangePct != 2.0 {
+		t.Fatalf("unexpected quote: %+v", price)
+	}
+
+	// 非法代码不应触达数据源
+	p := provider()
+	svc = New(newDB(t), p)
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "123"); !errors.Is(err, quote.ErrInvalidCode) {
+		t.Fatalf("expected ErrInvalidCode, got %v", err)
+	}
+	if len(p.calls) != 0 {
+		t.Fatalf("provider must not be called for invalid code, got %v", p.calls)
+	}
+}
+
+func TestAddRejectsDuplicateAndLimit(t *testing.T) {
+	svc := New(newDB(t), provider())
+
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519"); err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519"); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("expected ErrDuplicate, got %v", err)
+	}
+
+	// 直接填充到上限，验证第 21 条被拒绝。
+	for i := 0; i < MaxPerUser-1; i++ {
+		if err := svc.db.Create(&models.UserStock{UserID: 1, Code: "sh" + pad(i, 6), Name: "测试"}).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSZ, "000001"); !errors.Is(err, ErrLimitReached) {
+		t.Fatalf("expected ErrLimitReached, got %v", err)
+	}
+}
+
+func pad(v, width int) string {
+	out := make([]byte, width)
+	for i := width - 1; i >= 0; i-- {
+		out[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return string(out)
+}
+
+func TestTenantIsolation(t *testing.T) {
+	db := newDB(t)
+	svc := New(db, provider())
+
+	item1, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519")
+	if err != nil {
+		t.Fatalf("add user1: %v", err)
+	}
+	if _, _, err := svc.Add(context.Background(), 2, quote.MarketSZ, "000001"); err != nil {
+		t.Fatalf("add user2: %v", err)
+	}
+
+	one, _ := svc.List(context.Background(), 1)
+	two, _ := svc.List(context.Background(), 2)
+	if len(one) != 1 || one[0].Code != "sh600519" {
+		t.Fatalf("unexpected user1 list: %+v", one)
+	}
+	if len(two) != 1 || two[0].Code != "sz000001" {
+		t.Fatalf("unexpected user2 list: %+v", two)
+	}
+
+	// 用户 1 不能删除用户 2 的条目
+	if err := svc.Remove(context.Background(), 1, two[0].ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("expected not found, got %v", err)
+	}
+	still, _ := svc.List(context.Background(), 2)
+	if len(still) != 1 {
+		t.Fatal("cross-tenant delete must not remove user2 item")
+	}
+
+	if err := svc.Remove(context.Background(), 1, item1.ID); err != nil {
+		t.Fatalf("remove own item: %v", err)
+	}
+	one, _ = svc.List(context.Background(), 1)
+	if len(one) != 0 {
+		t.Fatalf("user1 list should be empty, got %+v", one)
+	}
+}
+
+func TestCodesAreDeduplicated(t *testing.T) {
+	db := newDB(t)
+	svc := New(db, provider())
+
+	_ = db.Create(&models.UserStock{UserID: 1, Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.UserStock{UserID: 2, Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.UserStock{UserID: 2, Code: "hk00700", Name: "腾讯控股"}).Error
+
+	codes, err := svc.Codes(context.Background())
+	if err != nil {
+		t.Fatalf("Codes: %v", err)
+	}
+	if len(codes) != 2 || codes[0] != "hk00700" || codes[1] != "sh600519" {
+		t.Fatalf("unexpected codes: %v", codes)
+	}
+}
+
+func TestProviderErrorPropagates(t *testing.T) {
+	p := &fakeProvider{err: quote.ErrUpstream}
+	svc := New(newDB(t), p)
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketUS, "AAPL"); !errors.Is(err, quote.ErrUpstream) {
+		t.Fatalf("expected ErrUpstream, got %v", err)
+	}
+}

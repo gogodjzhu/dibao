@@ -14,7 +14,6 @@ import (
 	"dibao/backend/server/database"
 	"dibao/backend/server/interest"
 	"dibao/backend/server/models"
-	"dibao/backend/server/stocks"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -274,14 +273,13 @@ func (s *Server) devicePairingRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 type nextItemResponse struct {
-	ItemID      uint           `json:"item_id"`
-	Title       string         `json:"title"`
-	ImageURL    string         `json:"image_url"`
-	Source      string         `json:"source"`
-	PublishedAt string         `json:"published_at"`
-	AgeSec      int64          `json:"age_sec"`
-	OpenCount   int            `json:"open_count"`
-	Stocks      []stocks.Quote `json:"stocks,omitempty"`
+	ItemID      uint   `json:"item_id"`
+	Title       string `json:"title"`
+	ImageURL    string `json:"image_url"`
+	Source      string `json:"source"`
+	PublishedAt string `json:"published_at"`
+	AgeSec      int64  `json:"age_sec"`
+	OpenCount   int    `json:"open_count"`
 }
 
 const pickItemSelect = `
@@ -434,11 +432,7 @@ func (s *Server) deviceNext(w http.ResponseWriter, r *http.Request) {
 	resp := nextItemResponse{
 		ItemID: item.ID, Title: title, ImageURL: absoluteURL(r, imagePath), Source: name,
 		PublishedAt: pub.Local().Format("2006-01-02 15:04"),
-		AgeSec: int64(now.Sub(pub).Seconds()), OpenCount: openCount,
-	}
-	if s.Stocks != nil {
-		size := queryInt(r, "size", stocks.DefaultWindow, 1, stocks.MaxWindow)
-		resp.Stocks = s.Stocks.Window(device.DeviceID, size)
+		AgeSec:      int64(now.Sub(pub).Seconds()), OpenCount: openCount,
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

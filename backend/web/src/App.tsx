@@ -3,6 +3,7 @@ import {
   ApiOutlined,
   DashboardOutlined,
   DesktopOutlined,
+  LineChartOutlined,
   LogoutOutlined,
   MoonOutlined,
   ReadOutlined,
@@ -22,6 +23,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { FeedsPage } from './pages/FeedsPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { InterestPage } from './pages/InterestPage';
+import { StocksPage } from './pages/StocksPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PairPage } from './pages/PairPage';
 
@@ -32,6 +34,7 @@ const NAV = [
   { key: '/feeds', label: '订阅', icon: <ReadOutlined /> },
   { key: '/devices', label: '设备', icon: <WifiOutlined /> },
   { key: '/interest', label: '兴趣', icon: <ThunderboltOutlined /> },
+  { key: '/stocks', label: '行情', icon: <LineChartOutlined /> },
   { key: '/settings', label: '设置', icon: <SettingOutlined /> },
 ];
 
@@ -94,6 +97,7 @@ function Shell() {
           <Route path="/feeds" element={<FeedsPage />} />
           <Route path="/devices" element={<DevicesPage />} />
           <Route path="/interest" element={<InterestPage />} />
+          <Route path="/stocks" element={<StocksPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

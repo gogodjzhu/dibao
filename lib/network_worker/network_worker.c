@@ -43,6 +43,9 @@ static void worker(void *arg)
                 result.image = http_transport_get(result.item.image_url, NULL, 32768, 15000, &result.jpeg);
             }
             break;
+        case NETWORK_STOCKS:
+            result.api = backend_client_stocks(&config, &result.stocks);
+            break;
         case NETWORK_RATE:
             result.api = backend_client_rate(&config, job.item_id, job.rating);
             break;

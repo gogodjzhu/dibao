@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { App as AntApp, Alert, Button, Card, Col, Divider, Form, Input, InputNumber, Row, Slider, Space, Switch, Tag, Typography } from 'antd';
-import { MinusCircleOutlined, PlusOutlined, ReloadOutlined, SaveOutlined } from '@ant-design/icons';
+import { ReloadOutlined, SaveOutlined } from '@ant-design/icons';
 import { adminApi, AdminApiError } from '../admin-api';
 import type { AdminConfig } from '../admin-api';
 
@@ -49,7 +49,7 @@ export function AdminConfigPage() {
         type="info"
         showIcon
         message="运行期配置"
-        description="翻译开关、注册策略、抓取周期、保留时长与兴趣模型保存后立即写入数据库。行情源修改需要重启 server 后生效；兴趣模型修改会让旧评分策略失效并在后台重评。"
+        description="翻译开关、注册策略、抓取周期、保留时长与兴趣模型保存后立即写入数据库。兴趣模型修改会让旧评分策略失效并在后台重评。行情关注列表由每个用户自行维护，全局刷新间隔在 config.yaml 的 stocks.refresh_seconds 配置。"
       />
       <Card
         title="全局配置"
@@ -103,40 +103,10 @@ export function AdminConfigPage() {
             </Col>
           </Row>
 
-          <Divider orientation="left">行情</Divider>
-          <Row gutter={16}>
-            <Col xs={24} md={8}>
-              <Form.Item name="stocks_enabled" label="启用行情条" valuePropName="checked"><Switch /></Form.Item>
-            </Col>
-            <Col xs={24} md={8}>
-              <Form.Item name="stocks_refresh_seconds" label="刷新间隔（秒）">
-                <InputNumber min={5} max={3600} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Form.List name="stocks">
-            {(fields, { add, remove }) => (
-              <Space direction="vertical" style={{ width: '100%' }}>
-                {fields.map((field) => (
-                  <Space key={field.key} align="baseline" wrap>
-                    <Form.Item name={[field.name, 'code']} rules={[{ required: true, message: '编号' }]} style={{ marginBottom: 8 }}>
-                      <Input placeholder="sh000001" style={{ width: 160 }} />
-                    </Form.Item>
-                    <Form.Item name={[field.name, 'name']} style={{ marginBottom: 8 }}>
-                      <Input placeholder="显示名（可选）" style={{ width: 180 }} />
-                    </Form.Item>
-                    <MinusCircleOutlined onClick={() => remove(field.name)} />
-                  </Space>
-                ))}
-                <Button type="dashed" icon={<PlusOutlined />} onClick={() => add({ code: '', name: '' })}>添加行情</Button>
-              </Space>
-            )}
-          </Form.List>
-
           <Divider />
           <Space>
             <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={() => void save()}>保存配置</Button>
-            <Text type="secondary">行情修改重启后生效</Text>
+            <Text type="secondary">兴趣模型修改后后台自动重评</Text>
           </Space>
         </Form>
       </Card>

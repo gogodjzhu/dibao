@@ -3,7 +3,6 @@ package database
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -71,6 +70,7 @@ func Init(cfg *config.DatabaseConfig, app *config.Config) error {
 		&models.UserSettings{},
 		&models.Source{},
 		&models.Subscription{},
+		&models.UserStock{},
 		&models.Item{},
 		&models.UserItemInterest{},
 		&models.Device{},
@@ -112,14 +112,6 @@ func seedSettings(db *gorm.DB, app *config.Config) error {
 	if count > 0 {
 		return nil
 	}
-	symbols, _ := json.Marshal(app.Stocks.Symbols)
-	if len(symbols) == 0 || string(symbols) == "null" {
-		symbols = []byte("[]")
-	}
-	refresh := app.Stocks.RefreshSeconds
-	if refresh < 5 {
-		refresh = 30
-	}
 	settings := models.AppSettings{
 		ID:                       1,
 		TranslationEnabled:       false,
@@ -128,9 +120,6 @@ func seedSettings(db *gorm.DB, app *config.Config) error {
 		DefaultInterestThreshold: 3,
 		FetchIntervalMinutes:     app.RSS.FetchIntervalMinutes,
 		MaxAgeHours:              app.RSS.MaxAgeHours,
-		StocksEnabled:            app.Stocks.Enabled,
-		StocksRefreshSeconds:     refresh,
-		StocksJSON:               string(symbols),
 		InterestModel:            app.Interest.WithDefaults().Model,
 	}
 	return db.Create(&settings).Error
@@ -143,8 +132,6 @@ func GetSettings(db *gorm.DB) (models.AppSettings, error) {
 		DefaultInterestThreshold: 3,
 		FetchIntervalMinutes:     15,
 		MaxAgeHours:              72,
-		StocksRefreshSeconds:     30,
-		StocksJSON:               "[]",
 	}
 	err := db.FirstOrCreate(&cfg, models.AppSettings{ID: 1}).Error
 	return cfg, err

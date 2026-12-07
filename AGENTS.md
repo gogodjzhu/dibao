@@ -26,6 +26,7 @@ python3 tools/check_firmware.py
 - 配网门户是 `data/www/` 下的单页应用：`/`、`/wifi`、`/settings`、`/pair`、`/status` 共用 `index.html`，底部 Tab 切换；`/server` 为设置页兼容别名。
 - 设备注册/配对：`POST /v1/device/register` → token + 6 位配对码；`GET /v1/device/pairing` 轮询；用户在网页输入配对码后设备收到 `bound`。
 - 设备 API 全部使用 `Authorization: Bearer <device_token>`；图片下载不携带令牌。
+- 行情由独立 `stock_snapshot` 组件维护：绑定后按 `GET /v1/device/stocks` 的节奏刷新本地缓存，新数据在下一张内容渲染时交给 banner；行情失败不参与内容连续失败重启计数。
 - `src/CMakeLists.txt` 显式注册 `main.cpp`、`app_controller`、`http_server`；`lib/*/CMakeLists.txt` 注册组件。关闭 PlatformIO LDF，新增库必须注册组件。
 - `sdkconfig.esp32s3` 是生成文件，禁止手改；`sdkconfig.defaults` 是基准。
 - `platformio.ini` 的 `build_unflags = -fuse-cxa-atexit` 是 ESP-IDF C++ ABI 必需配置，禁止删除。
@@ -47,6 +48,7 @@ go test -race ./...
 - 认证：用户邮箱 + 邀请码 + 会话 Cookie；管理员独立账号、独立 Cookie、可配置隐藏路径（`admin.path`）。设备使用 Bearer device token，服务端只存 SHA-256。
 - 新用户必须由管理员创建的邀请码注册；`app_settings.invite_required` / `registration_open` 可管理端调整。
 - `next` 只从用户启用订阅且源启用的条目中选择；兴趣过滤开启时只放行当前策略有效且达到阈值的评分；无内容返回 204 + `Retry-After: 30`。
+- 行情关注列表按用户存 `user_stocks`；`stocks.refresh_seconds` 只控制全局刷新，server 把全站关注代号去重后统一拉取，设备通过 `GET /v1/device/stocks` 独立刷新本地缓存；`next` 不再携带行情。
 - 条目 ID 稳定；评分接口按设备+条目覆盖写，不推进设备当前条目。
 - 图片使用随机 `image_key`/`cover_key` capability URL；NFC 使用随机 `nfc_slug`。
 - 代理协议 v3：公共信封 + `payload`；任务类型 `fetch` / `preview` / `translate`；proxy 在 `hello` 声明 capabilities。
@@ -61,8 +63,8 @@ go test -race ./...
 
 ## 测试与验收
 
-- 后端：`go test ./...`、`CGO_ENABLED=1 go test -race ./...`；重点覆盖租户隔离、兴趣过滤、评分、翻译队列、认证。
-- 固件：主机测试覆盖配置 schema、URL 构造、内容协议、状态机与传输故障；`tools/check_firmware.py` 校验单目标、分区、资源尺寸和组件边界。
+- 后端：`go test ./...`、`CGO_ENABLED=1 go test -race ./...`；重点覆盖租户隔离、兴趣过滤、评分、翻译队列、行情关注与全局刷新、认证。
+- 固件：主机测试覆盖配置 schema、URL 构造、内容协议、行情快照、状态机与传输故障；`tools/check_firmware.py` 校验单目标、分区、资源尺寸和组件边界。
 - 本轮已用 Playwright 跑通用户端与管理端页面，使用真实 proxy + 本地假 RSS 验证采集、图片、评分、NFC 与翻译。
 - 实机硬件验收（配网、绑定、屏幕、按键、长稳）按 `docs/firmware.md` 执行；主机测试不能替代硬件验收。
 

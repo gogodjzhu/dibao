@@ -47,7 +47,6 @@ interest:
   timeout_seconds: 30
   concurrency: 2
 
+# 行情关注列表由每个用户在 Web 端维护；这里只配置全局刷新间隔。
 stocks:
-  enabled: false
   refresh_seconds: 30
-  symbols: []

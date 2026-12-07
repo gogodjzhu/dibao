@@ -1,0 +1,33 @@
+package api
+
+// 设备行情接口：与 /next 完全解耦。设备绑定后按服务端建议的间隔拉取
+// 用户关注列表的行情，自己维护本地缓存并决定如何展示。
+
+import (
+	"net/http"
+	"time"
+
+	"dibao/backend/server/quote"
+	"dibao/backend/server/stocks"
+)
+
+func (s *Server) deviceStocks(w http.ResponseWriter, r *http.Request) {
+	device, err := s.authenticateDevice(r, false)
+	if err != nil {
+		s.writeDeviceAuthError(w, err)
+		return
+	}
+
+	if s.Stocks == nil {
+		writeJSON(w, http.StatusOK, stocks.Snapshot{Stocks: []quote.Quote{}})
+		return
+	}
+
+	snapshot, err := s.Stocks.SnapshotFor(r.Context(), *device.UserID)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	s.DB.Model(device).Update("last_seen", time.Now())
+	writeJSON(w, http.StatusOK, snapshot)
+}

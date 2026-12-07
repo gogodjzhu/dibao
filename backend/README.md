@@ -58,7 +58,8 @@ POST /v1/device/register        {hardware_id, model, firmware_version}
 GET  /v1/device/me              Bearer
 GET  /v1/device/pairing         Bearer，轮询 pending/bound/expired
 POST /v1/device/pairing/refresh Bearer
-GET  /v1/device/next?size=N     Bearer，返回内容 + 行情；204 表示暂无内容
+GET  /v1/device/next            Bearer，返回内容；204 表示暂无内容
+GET  /v1/device/stocks          Bearer，返回用户关注列表的行情快照
 POST /v1/device/rating          Bearer，{item_id, rating}
 GET  /n/{nfc_slug}              公开跳转当前条目
 GET  /image/{image_key}.jpg     条目图片/封面 capability URL
@@ -84,6 +85,7 @@ PATCH /api/devices/{id}
 POST /api/devices/{id}/unbind
 GET/PUT /api/interest
 GET/PUT /api/settings
+GET/POST /api/stocks; DELETE /api/stocks/{id}
 ```
 
 ## 管理 API（节选，前缀 `<admin.path>/api`）
@@ -108,7 +110,7 @@ GET /audit; GET /jobs
 - **collector**：共享源调度、任务租约、结果幂等入库、代理连接、图片暂存、清理。
 - **translate**：待翻译队列；通过 proxy 的 `translate` 任务执行；单条失败冷却、整批失败服务级冷却。
 - **interest**：按用户扫描开启过滤的订阅，调用 OpenRouter Decisions；策略包含偏好 + 模型 + 规则版本 + 用户修订号。
-- **stocks**：腾讯行情，按设备轮换窗口；配置修改后重启生效。
+- **stocks**：腾讯行情；每个用户在 `/api/stocks` 维护关注列表，服务端按 `config.yaml` 的 `stocks.refresh_seconds` 定期把全站关注代号去重后统一刷新，设备通过 `/v1/device/stocks` 独立拉取。`next` 不再携带行情。
 - **image/cover**：条目图片与兜底封面，随机 key URL。
 - **web**：嵌入用户端和管理端构建产物；管理员入口只在 `admin.path` 提供。
 

@@ -4,6 +4,14 @@ export interface User {
   display_name: string;
 }
 
+export interface StockItem {
+  id: number;
+  code: string;
+  name: string;
+  has_quote: boolean;
+  change_pct?: number;
+}
+
 export interface UserSettings {
   interest_preferences: string;
   interest_threshold: number;

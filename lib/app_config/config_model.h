@@ -38,6 +38,7 @@ bool config_model_parse(const char *json, app_config_t *out);
 char *config_model_json(const app_config_t *config, bool include_wifi);
 
 bool config_model_next_url(const app_config_t *config, char *out, size_t size);
+bool config_model_stocks_url(const app_config_t *config, char *out, size_t size);
 bool config_model_rating_url(const app_config_t *config, uint32_t item_id, char *out, size_t size);
 bool config_model_register_url(const app_config_t *config, char *out, size_t size);
 bool config_model_me_url(const app_config_t *config, char *out, size_t size);

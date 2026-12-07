@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -115,12 +116,16 @@ func (c *RSSConfig) MaxAgeDuration() time.Duration {
 }
 func (c *RSSConfig) UseCatmullRom() bool { return strings.ToLower(c.ImageResizeFilter) != "nearest" }
 
-// 行情仍由服务器获取并通过内存快照供设备轮播。
+// StockConfig 只保留全局刷新间隔；每个用户关注哪些股票由用户名下
+// user_stocks 维护。Enabled/Symbols 是旧版本的管理员级配置，仅为兼容
+// 已部署的 config.yaml 保留解析，代码不再读取。
 type StockConfig struct {
-	Enabled        bool          `yaml:"enabled"`
 	RefreshSeconds int           `yaml:"refresh_seconds"`
+	Enabled        bool          `yaml:"enabled"`
 	Symbols        []StockSymbol `yaml:"symbols"`
 }
+
+// StockSymbol 是旧配置中的股票项，已废弃，仅为反序列化保留。
 type StockSymbol struct {
 	Code string `yaml:"code" json:"code"`
 	Name string `yaml:"name" json:"name"`
@@ -156,6 +161,7 @@ func Load(path string) (*Config, error) {
 		Admin:    AdminConfig{Path: "/ops", Username: "admin", Password: "change-me"},
 		Auth:     AuthConfig{SessionDays: 30, InviteRequired: true},
 		RSS:      RSSConfig{FetchIntervalMinutes: 15, ImageWidth: 320, ImageHeight: 240, MaxAgeHours: 72, ImageResizeFilter: "catmullrom"},
+		Stocks:   StockConfig{RefreshSeconds: 30},
 		Proxy:    ProxyConfig{Concurrency: 4, StateDir: "data/proxy", MaxCacheMB: 128},
 		Interest: DefaultInterestConfig(),
 	}
@@ -178,6 +184,15 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.RSS.ImageResizeFilter != "catmullrom" && cfg.RSS.ImageResizeFilter != "nearest" {
 		return nil, fmt.Errorf("image_resize_filter 必须为 catmullrom 或 nearest")
+	}
+	if cfg.Stocks.RefreshSeconds <= 0 {
+		cfg.Stocks.RefreshSeconds = 30
+	}
+	if cfg.Stocks.RefreshSeconds < 5 || cfg.Stocks.RefreshSeconds > 3600 {
+		return nil, fmt.Errorf("stocks.refresh_seconds 必须为 5~3600")
+	}
+	if cfg.Stocks.Enabled || len(cfg.Stocks.Symbols) > 0 {
+		log.Printf("[config] stocks.enabled/stocks.symbols 已废弃，请在用户端维护关注列表")
 	}
 	if cfg.Proxy.Concurrency < 1 || cfg.Proxy.Concurrency > 32 {
 		return nil, fmt.Errorf("proxy.concurrency 必须为 1~32")

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -24,8 +23,10 @@ import (
 	"dibao/backend/server/config"
 	"dibao/backend/server/database"
 	"dibao/backend/server/interest"
+	"dibao/backend/server/quote"
 	"dibao/backend/server/stocks"
 	"dibao/backend/server/translate"
+	"dibao/backend/server/watchlist"
 	"dibao/backend/server/web"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/cobra"
@@ -123,12 +124,11 @@ func runServer(ctx context.Context, cfg *config.Config) error {
 	}
 	apiServer := api.NewServer(db, cfg, authMgr, collectorSvc, interestSvc, translationSvc, imageDir, auth.NewLimiter())
 
-	// 行情初始值来自数据库（管理端首次保存后以数据库为准）；修改后需重启生效。
-	stockCfg := cfg.Stocks
-	stockCfg.Enabled = settings.StocksEnabled
-	stockCfg.RefreshSeconds = settings.StocksRefreshSeconds
-	_ = json.Unmarshal([]byte(settings.StocksJSON), &stockCfg.Symbols)
-	stockSvc := stocks.New(&stockCfg)
+	// 行情关注列表由每个用户维护；管理员只配置全局刷新间隔。
+	quoteProvider := quote.NewTencent(5 * time.Second)
+	watchlistSvc := watchlist.New(db, quoteProvider)
+	stockSvc := stocks.New(quoteProvider, watchlistSvc, cfg.Stocks.RefreshSeconds)
+	apiServer.Watchlist = watchlistSvc
 	apiServer.Stocks = stockSvc
 
 	mux := http.NewServeMux()
@@ -160,10 +160,8 @@ func runServer(ctx context.Context, cfg *config.Config) error {
 		<-translateDone
 		<-collectorDone
 	}()
-	if stockSvc != nil {
-		stockSvc.Start()
-		defer stockSvc.Stop()
-	}
+	stockSvc.Start()
+	defer stockSvc.Stop()
 
 	addr := net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port))
 	server := &http.Server{

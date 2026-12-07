@@ -6,6 +6,7 @@
 #include "display_driver.h"
 #include "http_server.h"
 #include "network_worker.h"
+#include "stock_snapshot.h"
 #include "ui_animation.h"
 #include "wifi_manager.h"
 #include "sdkconfig.h"
@@ -34,6 +35,14 @@ static struct {
     bool has_candidate, has_content, next_pending, online;
     uint32_t sequence, next_id, rating_id;
     int64_t retry_at, shown_at;
+
+    /* 行情缓存独立于内容轮播：绑定后按服务端建议间隔刷新，
+     * 新数据在下一张内容渲染时交给 banner。 */
+    stock_snapshot_t stocks;
+    bool stocks_pending;
+    uint32_t stocks_id;
+    int64_t stocks_retry_at;
+
     wifi_status_t last_wifi;
     wifi_work_mode_t last_mode;
 
@@ -73,6 +82,8 @@ void app_controller_request_restart(unsigned delay_ms)
 #define MAX_CONSECUTIVE_FAILURES 30
 #define FAILURE_RETRY_MS 5000
 #define LINK_RETRY_MS 5000
+/* 行情是装饰数据：失败只退避重试，不计入内容连续失败计数。 */
+#define STOCK_FAILURE_RETRY_MS 30000
 
 static void publish_pairing(void)
 {
@@ -114,6 +125,14 @@ static void clear_content(void)
     }
     s_app.has_content = false;
     s_app.next_pending = false;
+}
+
+static void clear_stocks(void)
+{
+    stock_snapshot_clear(&s_app.stocks);
+    s_app.stocks_pending = false;
+    s_app.stocks_id = 0;
+    s_app.stocks_retry_at = 0;
 }
 
 static void show_link_screen(void)
@@ -236,6 +255,7 @@ static void reset_registration(void)
 {
     app_config_clear_registration();
     clear_content();
+    clear_stocks();
     s_app.rendered_state = (app_link_state_t)-1;
     s_app.rendered_code[0] = '\0';
     s_app.rendered_message[0] = '\0';
@@ -260,6 +280,23 @@ static void request_next(int64_t now)
         s_app.next_id = job.request_id;
         s_app.next_pending = true;
     } else s_app.retry_at = now + 1000;
+}
+
+static void request_stocks(int64_t now)
+{
+    if (s_app.pairing.state != APP_LINK_BOUND) return;
+    app_config_t config;
+    app_config_get_active(&config);
+    if (!https_time_ready(&config)) { s_app.stocks_retry_at = now + 2000; return; }
+    if (!s_app.online || !config.device_token[0] || s_app.stocks_pending || now < s_app.stocks_retry_at) return;
+
+    network_job_t job = {.kind = NETWORK_STOCKS, .request_id = ++s_app.sequence};
+    if (network_worker_submit(&job)) {
+        s_app.stocks_id = job.request_id;
+        s_app.stocks_pending = true;
+    } else {
+        s_app.stocks_retry_at = now + 1000;
+    }
 }
 
 static void action(app_action_t value, int64_t now)
@@ -319,6 +356,7 @@ static void handle_me(network_result_t *result, int64_t now)
         publish_pairing();
         ui_animation_show_loading();
         s_app.retry_at = now;
+        s_app.stocks_retry_at = now;
     } else if (result->api.error == ESP_OK) {
         set_link(APP_LINK_PAIRING, "设备尚未绑定，请在用户平台输入配对码");
         publish_pairing();
@@ -431,6 +469,29 @@ static void receive_results(int64_t now)
                 record_error(result.api);
                 if (!s_app.has_content) ui_animation_show_error();
             }
+        } else if (result.job.kind == NETWORK_STOCKS && result.job.request_id == s_app.stocks_id) {
+            s_app.stocks_pending = false;
+            if (result.api.http_status == 401) {
+                reset_registration();
+                s_app.pairing_retry_at = now;
+                continue;
+            }
+            if (result.api.http_status == 403) {
+                clear_stocks();
+                set_link(APP_LINK_PAIRING, "设备尚未绑定，请在用户平台输入配对码");
+                show_link_screen();
+                s_app.stocks_retry_at = now;
+                continue;
+            }
+            if (result.api.error == ESP_OK) {
+                stock_snapshot_apply(&s_app.stocks, &result.stocks);
+                s_app.stocks_retry_at = now + stock_snapshot_refresh_ms(&s_app.stocks);
+            } else {
+                /* 行情失败不参与内容失败计数，避免行情源异常拖垮设备。 */
+                ESP_LOGW(TAG, "行情刷新失败: %s，HTTP=%d",
+                         esp_err_to_name(result.api.error), result.api.http_status);
+                s_app.stocks_retry_at = now + STOCK_FAILURE_RETRY_MS;
+            }
         } else if (result.job.kind == NETWORK_RATE && result.job.request_id == s_app.rating_id
             && result.job.item_id == s_app.state.item_id && s_app.state.view == APP_SUBMITTING) {
             if (result.api.http_status == 401) reset_registration();
@@ -445,7 +506,7 @@ static void receive_results(int64_t now)
         && (s_app.state.view == APP_NORMAL || s_app.state.view == APP_EMPTY)
         && !s_app.state.click_pending) {
         network_result_t *candidate = &s_app.candidate;
-        esp_err_t err = content_view_show(&candidate->item, &candidate->jpeg);
+        esp_err_t err = content_view_show(&candidate->item, &s_app.stocks, &candidate->jpeg);
         content_outcome_t outcome = !candidate->item.image_url[0] ? CONTENT_NO_IMAGE
             : candidate->image.error != ESP_OK ? CONTENT_DOWNLOAD_FALLBACK
             : err != ESP_OK ? CONTENT_DECODE_FALLBACK : CONTENT_IMAGE;
@@ -530,6 +591,8 @@ esp_err_t app_controller_run(void)
             s_app.register_pending = s_app.me_pending = s_app.pairing_pending = s_app.refresh_pending = false;
             s_app.pairing_retry_at = now;
             clear_content();
+            clear_stocks();
+            s_app.stocks_retry_at = now;
             s_app.rendered_state = (app_link_state_t)-1;
             s_app.rendered_code[0] = '\0';
     s_app.rendered_message[0] = '\0';
@@ -546,6 +609,9 @@ esp_err_t app_controller_run(void)
         if (s_app.online && !online) {
             s_app.next_id = 0;
             s_app.next_pending = false;
+            s_app.stocks_id = 0;
+            s_app.stocks_pending = false;
+            s_app.stocks_retry_at = now;
             s_app.register_pending = s_app.me_pending = s_app.pairing_pending = s_app.refresh_pending = false;
             s_app.retry_at = now;
             if (!s_app.has_content) {
@@ -587,6 +653,8 @@ esp_err_t app_controller_run(void)
         }
         action(app_state_tick(&s_app.state, now), now);
         receive_results(now);
+        if (s_app.pairing.state == APP_LINK_BOUND && !s_app.stocks_pending
+            && now >= s_app.stocks_retry_at) request_stocks(now);
         if (s_app.pairing.state == APP_LINK_BOUND
             && (!s_app.has_content || s_app.state.next_requested) && s_app.state.view != APP_RATING
             && s_app.state.view != APP_SUBMITTING && s_app.state.view != APP_FEEDBACK) request_next(now);

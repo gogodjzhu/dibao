@@ -1,13 +1,11 @@
 package database
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"strings"
 	"unicode/utf8"
 
-	"dibao/backend/server/config"
 	"dibao/backend/server/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -26,9 +24,6 @@ type GlobalPatch struct {
 	DefaultInterestThreshold *float64
 	FetchIntervalMinutes     *int
 	MaxAgeHours              *int
-	StocksEnabled            *bool
-	StocksRefreshSeconds     *int
-	Stocks                   *[]config.StockSymbol
 	InterestModel            *string
 }
 
@@ -62,9 +57,6 @@ func UpdateSettings(db *gorm.DB, patch GlobalPatch) (models.AppSettings, error) 
 	if patch.MaxAgeHours != nil && (*patch.MaxAgeHours < 1 || *patch.MaxAgeHours > 87600) {
 		return models.AppSettings{}, ErrInvalidSettings
 	}
-	if patch.StocksRefreshSeconds != nil && (*patch.StocksRefreshSeconds < 5 || *patch.StocksRefreshSeconds > 3600) {
-		return models.AppSettings{}, ErrInvalidSettings
-	}
 	if patch.InterestModel != nil && strings.TrimSpace(*patch.InterestModel) == "" {
 		return models.AppSettings{}, ErrInvalidSettings
 	}
@@ -93,19 +85,6 @@ func UpdateSettings(db *gorm.DB, patch GlobalPatch) (models.AppSettings, error) 
 		}
 		if patch.MaxAgeHours != nil {
 			updates["max_age_hours"] = *patch.MaxAgeHours
-		}
-		if patch.StocksEnabled != nil {
-			updates["stocks_enabled"] = *patch.StocksEnabled
-		}
-		if patch.StocksRefreshSeconds != nil {
-			updates["stocks_refresh_seconds"] = *patch.StocksRefreshSeconds
-		}
-		if patch.Stocks != nil {
-			raw, err := json.Marshal(*patch.Stocks)
-			if err != nil {
-				return err
-			}
-			updates["stocks_json"] = string(raw)
 		}
 		if patch.InterestModel != nil {
 			updates["interest_model"] = strings.TrimSpace(*patch.InterestModel)

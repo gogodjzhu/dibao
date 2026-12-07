@@ -112,6 +112,18 @@ type Subscription struct {
 
 func (Subscription) TableName() string { return "subscriptions" }
 
+// UserStock 是租户私有的行情关注项；Code 是数据源规范代号（如 sh600519），
+// Name 取自定义数据源返回值。唯一键保证同一用户不会重复关注同一只股票。
+type UserStock struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	UserID    uint      `gorm:"uniqueIndex:uk_user_stock_code,priority:1;index;not null" json:"-"`
+	Code      string    `gorm:"size:32;uniqueIndex:uk_user_stock_code,priority:2;index;not null" json:"code"`
+	Name      string    `gorm:"size:64;not null" json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (UserStock) TableName() string { return "user_stocks" }
+
 // Item 属于共享源。兴趣分数不在这里，因为同一标题对不同用户有不同结果。
 type Item struct {
 	ID                     uint       `gorm:"primaryKey" json:"id"`
@@ -225,14 +237,14 @@ func (ItemRating) TableName() string { return "item_ratings" }
 
 // FetchJob 保存代理任务及确认结果；单服务器调度，多代理并行执行。
 type FetchJob struct {
-	ID          string     `gorm:"primaryKey;size:64"`
-	Kind        string     `gorm:"size:16;index"`
-	FeedID      uint       `gorm:"index"`
+	ID          string `gorm:"primaryKey;size:64"`
+	Kind        string `gorm:"size:16;index"`
+	FeedID      uint   `gorm:"index"`
 	FeedVersion uint64
-	URL         string     `gorm:"type:text"`
-	State       string     `gorm:"size:16;index"`
-	ProxyID     string     `gorm:"size:64"`
-	Lease       string     `gorm:"size:64"`
+	URL         string `gorm:"type:text"`
+	State       string `gorm:"size:16;index"`
+	ProxyID     string `gorm:"size:64"`
+	Lease       string `gorm:"size:64"`
 	Deadline    *time.Time
 	HeartbeatAt *time.Time
 	CreatedAt   time.Time
@@ -254,9 +266,6 @@ type AppSettings struct {
 	DefaultInterestThreshold float64   `gorm:"column:default_interest_threshold;not null;default:3" json:"default_interest_threshold"`
 	FetchIntervalMinutes     int       `gorm:"column:fetch_interval_minutes;not null;default:15" json:"fetch_interval_minutes"`
 	MaxAgeHours              int       `gorm:"column:max_age_hours;not null;default:72" json:"max_age_hours"`
-	StocksEnabled            bool      `gorm:"column:stocks_enabled;not null;default:false" json:"stocks_enabled"`
-	StocksRefreshSeconds     int       `gorm:"column:stocks_refresh_seconds;not null;default:30" json:"stocks_refresh_seconds"`
-	StocksJSON               string    `gorm:"column:stocks_json;type:text" json:"-"`
 	InterestModel            string    `gorm:"column:interest_model;size:128" json:"interest_model"`
 	UpdatedAt                time.Time `json:"updated_at"`
 }

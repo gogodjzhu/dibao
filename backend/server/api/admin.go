@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 
 	"dibao/backend/internal/buildinfo"
 	"dibao/backend/server/auth"
-	"dibao/backend/server/config"
 	"dibao/backend/server/database"
 	"dibao/backend/server/models"
 	"dibao/backend/server/translate"
@@ -461,18 +459,15 @@ func (s *Server) adminSourceItems(w http.ResponseWriter, r *http.Request) {
 }
 
 type adminConfigResponse struct {
-	TranslationEnabled       bool                  `json:"translation_enabled"`
-	RegistrationOpen         bool                  `json:"registration_open"`
-	InviteRequired           bool                  `json:"invite_required"`
-	DefaultInterestThreshold float64               `json:"default_interest_threshold"`
-	FetchIntervalMinutes     int                   `json:"fetch_interval_minutes"`
-	MaxAgeHours              int                   `json:"max_age_hours"`
-	StocksEnabled            bool                  `json:"stocks_enabled"`
-	StocksRefreshSeconds     int                   `json:"stocks_refresh_seconds"`
-	Stocks                   []config.StockSymbol  `json:"stocks"`
-	InterestModel            string                `json:"interest_model"`
-	InterestConfigured       bool                  `json:"interest_configured"`
-	APIKeyConfigured         bool                  `json:"api_key_configured"`
+	TranslationEnabled       bool    `json:"translation_enabled"`
+	RegistrationOpen         bool    `json:"registration_open"`
+	InviteRequired           bool    `json:"invite_required"`
+	DefaultInterestThreshold float64 `json:"default_interest_threshold"`
+	FetchIntervalMinutes     int     `json:"fetch_interval_minutes"`
+	MaxAgeHours              int     `json:"max_age_hours"`
+	InterestModel            string  `json:"interest_model"`
+	InterestConfigured       bool    `json:"interest_configured"`
+	APIKeyConfigured         bool    `json:"api_key_configured"`
 }
 
 func (s *Server) adminConfigResponse() (adminConfigResponse, error) {
@@ -480,17 +475,11 @@ func (s *Server) adminConfigResponse() (adminConfigResponse, error) {
 	if err != nil {
 		return adminConfigResponse{}, err
 	}
-	var stocks []config.StockSymbol
-	_ = json.Unmarshal([]byte(settings.StocksJSON), &stocks)
-	if stocks == nil {
-		stocks = []config.StockSymbol{}
-	}
 	return adminConfigResponse{
 		TranslationEnabled: settings.TranslationEnabled, RegistrationOpen: settings.RegistrationOpen,
 		InviteRequired: settings.InviteRequired, DefaultInterestThreshold: settings.DefaultInterestThreshold,
 		FetchIntervalMinutes: settings.FetchIntervalMinutes, MaxAgeHours: settings.MaxAgeHours,
-		StocksEnabled: settings.StocksEnabled, StocksRefreshSeconds: settings.StocksRefreshSeconds,
-		Stocks: stocks, InterestModel: settings.InterestModel,
+		InterestModel:      settings.InterestModel,
 		InterestConfigured: s.Interest.Configured(), APIKeyConfigured: strings.TrimSpace(s.Cfg.Interest.APIKey) != "",
 	}, nil
 }
@@ -506,16 +495,13 @@ func (s *Server) adminGetConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminPutConfig(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		TranslationEnabled       *bool                 `json:"translation_enabled"`
-		RegistrationOpen         *bool                 `json:"registration_open"`
-		InviteRequired           *bool                 `json:"invite_required"`
-		DefaultInterestThreshold *float64              `json:"default_interest_threshold"`
-		FetchIntervalMinutes     *int                  `json:"fetch_interval_minutes"`
-		MaxAgeHours              *int                  `json:"max_age_hours"`
-		StocksEnabled            *bool                 `json:"stocks_enabled"`
-		StocksRefreshSeconds     *int                  `json:"stocks_refresh_seconds"`
-		Stocks                   *[]config.StockSymbol `json:"stocks"`
-		InterestModel            *string               `json:"interest_model"`
+		TranslationEnabled       *bool    `json:"translation_enabled"`
+		RegistrationOpen         *bool    `json:"registration_open"`
+		InviteRequired           *bool    `json:"invite_required"`
+		DefaultInterestThreshold *float64 `json:"default_interest_threshold"`
+		FetchIntervalMinutes     *int     `json:"fetch_interval_minutes"`
+		MaxAgeHours              *int     `json:"max_age_hours"`
+		InterestModel            *string  `json:"interest_model"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -524,8 +510,7 @@ func (s *Server) adminPutConfig(w http.ResponseWriter, r *http.Request) {
 		TranslationEnabled: req.TranslationEnabled, RegistrationOpen: req.RegistrationOpen,
 		InviteRequired: req.InviteRequired, DefaultInterestThreshold: req.DefaultInterestThreshold,
 		FetchIntervalMinutes: req.FetchIntervalMinutes, MaxAgeHours: req.MaxAgeHours,
-		StocksEnabled: req.StocksEnabled, StocksRefreshSeconds: req.StocksRefreshSeconds,
-		Stocks: req.Stocks, InterestModel: req.InterestModel,
+		InterestModel: req.InterestModel,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_settings", err.Error())

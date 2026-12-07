@@ -11,6 +11,7 @@ typedef enum {
     NETWORK_POLL_PAIRING,
     NETWORK_REFRESH_PAIRING,
     NETWORK_NEXT,
+    NETWORK_STOCKS,
     NETWORK_RATE,
     NETWORK_HEALTH,
 } network_job_kind_t;
@@ -30,6 +31,7 @@ typedef struct {
     net_result_t api;
     net_result_t image;
     content_item_t item;
+    stock_snapshot_t stocks;
     http_blob_t jpeg;
     backend_register_t reg;
     backend_pairing_t pairing;

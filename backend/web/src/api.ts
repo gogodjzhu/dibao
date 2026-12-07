@@ -7,6 +7,7 @@ import type {
   InterestStatus,
   InterestView,
   Overview,
+  StockItem,
   User,
   UserSettings,
 } from './types';
@@ -107,6 +108,10 @@ export const api = {
   settings: () => request<{ translation_display: boolean; translation_enabled: boolean }>('/api/settings'),
   updateSettings: (translation_display: boolean) =>
     json<{ translation_display: boolean; translation_enabled: boolean }>('/api/settings', 'PUT', { translation_display }),
+
+  stocks: () => request<{ refresh_seconds: number; stocks: StockItem[] }>('/api/stocks'),
+  addStock: (market: string, code: string) => json<StockItem>('/api/stocks', 'POST', { market, code }),
+  deleteStock: (id: number) => request<{ ok: boolean }>(`/api/stocks/${id}`, { method: 'DELETE' }),
 };
 
 export type { User, UserSettings };

@@ -10,6 +10,7 @@ import (
 	"dibao/backend/server/interest"
 	"dibao/backend/server/stocks"
 	"dibao/backend/server/translate"
+	"dibao/backend/server/watchlist"
 	"gorm.io/gorm"
 )
 
@@ -23,6 +24,7 @@ type Server struct {
 	Interest  *interest.Service
 	Translate *translate.Service
 	Stocks    *stocks.Service
+	Watchlist *watchlist.Service
 	ImageDir  string
 	Limiter   *auth.Limiter
 }
@@ -75,6 +77,9 @@ func (s *Server) registerUser(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/interest/rescore", s.Auth.RequireUser(s.mutating(s.rescoreInterest)))
 	mux.HandleFunc("GET /api/settings", s.Auth.RequireUser(s.getUserSettings))
 	mux.HandleFunc("PUT /api/settings", s.Auth.RequireUser(s.mutating(s.updateUserSettings)))
+	mux.HandleFunc("GET /api/stocks", s.Auth.RequireUser(s.listUserStocks))
+	mux.HandleFunc("POST /api/stocks", s.Auth.RequireUser(s.mutating(s.addUserStock)))
+	mux.HandleFunc("DELETE /api/stocks/{id}", s.Auth.RequireUser(s.mutating(s.deleteUserStock)))
 }
 
 func (s *Server) registerDevice(mux *http.ServeMux) {
@@ -83,6 +88,7 @@ func (s *Server) registerDevice(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/device/pairing", s.devicePairing)
 	mux.HandleFunc("POST /v1/device/pairing/refresh", s.devicePairingRefresh)
 	mux.HandleFunc("GET /v1/device/next", s.deviceNext)
+	mux.HandleFunc("GET /v1/device/stocks", s.deviceStocks)
 	mux.HandleFunc("POST /v1/device/rating", s.deviceRating)
 }
 

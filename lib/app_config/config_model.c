@@ -116,6 +116,11 @@ bool config_model_next_url(const app_config_t *config, char *out, size_t size)
     return build_url(config, "/v1/device/next", true, out, size);
 }
 
+bool config_model_stocks_url(const app_config_t *config, char *out, size_t size)
+{
+    return build_url(config, "/v1/device/stocks", true, out, size);
+}
+
 bool config_model_rating_url(const app_config_t *config, uint32_t item_id, char *out, size_t size)
 {
     char suffix[64];

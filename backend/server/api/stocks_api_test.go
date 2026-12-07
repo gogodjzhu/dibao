@@ -1,0 +1,186 @@
+package api
+
+// 设备行情接口的租户隔离与 /next 解耦测试。
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"dibao/backend/server/auth"
+	"dibao/backend/server/models"
+	"dibao/backend/server/quote"
+	"dibao/backend/server/stocks"
+	"dibao/backend/server/watchlist"
+)
+
+type apiFakeProvider struct{}
+
+func (apiFakeProvider) Fetch(_ context.Context, codes []string) (map[string]quote.Quote, []string, error) {
+	out := make(map[string]quote.Quote, len(codes))
+	for _, code := range codes {
+		out[code] = quote.Quote{Code: code, Name: code, ChangePct: 1}
+	}
+	return out, nil, nil
+}
+
+func (apiFakeProvider) FetchOne(ctx context.Context, code string) (quote.Quote, error) {
+	got, _, err := apiFakeProvider{}.Fetch(ctx, []string{code})
+	return got[code], err
+}
+
+func TestDeviceStocksIsTenantScoped(t *testing.T) {
+	s, db, userA, userB, _, _ := setupTenancy(t)
+	provider := apiFakeProvider{}
+	s.Watchlist = watchlist.New(db, provider)
+	s.Stocks = stocks.New(provider, s.Watchlist, 30)
+
+	_ = db.Create(&models.UserStock{UserID: userA.ID, Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.UserStock{UserID: userB.ID, Code: "hk00700", Name: "腾讯控股"}).Error
+	s.Stocks.PutQuote(quote.Quote{Code: "sh600519", Name: "贵州茅台", ChangePct: 1.2})
+	s.Stocks.PutQuote(quote.Quote{Code: "hk00700", Name: "腾讯控股", ChangePct: -0.5})
+
+	fetch := func(token string) (*httptest.ResponseRecorder, stocks.Snapshot) {
+		req := httptest.NewRequest(http.MethodGet, "/v1/device/stocks", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		s.deviceStocks(rec, req)
+		var payload stocks.Snapshot
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return rec, payload
+	}
+
+	rec, gotA := fetch("token-a")
+	if rec.Code != http.StatusOK || gotA.WatchCount != 1 || len(gotA.Stocks) != 1 || gotA.Stocks[0].Code != "sh600519" {
+		t.Fatalf("unexpected user A snapshot: status=%d payload=%+v", rec.Code, gotA)
+	}
+	if gotA.RefreshSeconds != 30 {
+		t.Fatalf("expected refresh_seconds=30, got %d", gotA.RefreshSeconds)
+	}
+
+	rec, gotB := fetch("token-b")
+	if rec.Code != http.StatusOK || gotB.WatchCount != 1 || len(gotB.Stocks) != 1 || gotB.Stocks[0].Code != "hk00700" {
+		t.Fatalf("unexpected user B snapshot: status=%d payload=%+v", rec.Code, gotB)
+	}
+
+	if rec, _ := fetch("missing-token"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown token must be 401, got %d", rec.Code)
+	}
+}
+
+func TestDeviceStocksRequiresBinding(t *testing.T) {
+	s, db, _, _, _, _ := setupTenancy(t)
+	s.Watchlist = watchlist.New(db, apiFakeProvider{})
+	s.Stocks = stocks.New(apiFakeProvider{}, s.Watchlist, 30)
+
+	if err := db.Create(&models.Device{
+		DeviceID: "db-pending", HardwareID: "hw-pending", TokenHash: auth.TokenHash("token-pending"),
+		Status: "pending", NFCSlug: "slug-pending",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/device/stocks", nil)
+	req.Header.Set("Authorization", "Bearer token-pending")
+	rec := httptest.NewRecorder()
+	s.deviceStocks(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("unbound device must be 403, got %d", rec.Code)
+	}
+}
+
+func TestUserStockRoutesAreTenantScoped(t *testing.T) {
+	s, db, userA, userB, _, _ := setupTenancy(t)
+	provider := apiFakeProvider{}
+	s.Watchlist = watchlist.New(db, provider)
+	s.Stocks = stocks.New(provider, s.Watchlist, 30)
+	mgr, err := auth.New(db, s.Cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Auth = mgr
+
+	session := func(user models.User) *http.Cookie {
+		raw, err := mgr.NewSession("user", &user.ID, user.Email, "127.0.0.1", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &http.Cookie{Name: auth.UserCookie, Value: raw}
+	}
+	cookieA, cookieB := session(userA), session(userB)
+
+	call := func(cookie *http.Cookie, method, body string, handler http.HandlerFunc) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/stocks", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		s.Auth.RequireUser(handler)(rec, req)
+		return rec
+	}
+
+	rec := call(cookieA, http.MethodPost, `{"market":"sh","code":"600519"}`, s.addUserStock)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add user A stock: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var added userStockView
+	if err := json.Unmarshal(rec.Body.Bytes(), &added); err != nil || added.Code != "sh600519" || !added.HasQuote {
+		t.Fatalf("unexpected add response: %+v err=%v", added, err)
+	}
+
+	rec = call(cookieA, http.MethodGet, "", s.listUserStocks)
+	var listA userStocksResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &listA); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || len(listA.Stocks) != 1 || listA.Stocks[0].Code != "sh600519" {
+		t.Fatalf("unexpected user A list: status=%d payload=%+v", rec.Code, listA)
+	}
+
+	rec = call(cookieB, http.MethodGet, "", s.listUserStocks)
+	var listB userStocksResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &listB)
+	if len(listB.Stocks) != 0 {
+		t.Fatalf("user B must not see user A stocks: %+v", listB)
+	}
+
+	// 用户 B 不能删除用户 A 的关注项。
+	req := httptest.NewRequest(http.MethodDelete, "/api/stocks/"+strconv.FormatUint(uint64(added.ID), 10), nil)
+	req.SetPathValue("id", strconv.FormatUint(uint64(added.ID), 10))
+	req.AddCookie(cookieB)
+	rec = httptest.NewRecorder()
+	s.Auth.RequireUser(s.deleteUserStock)(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant delete must be 404, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/stocks/"+strconv.FormatUint(uint64(added.ID), 10), nil)
+	req.SetPathValue("id", strconv.FormatUint(uint64(added.ID), 10))
+	req.AddCookie(cookieA)
+	rec = httptest.NewRecorder()
+	s.Auth.RequireUser(s.deleteUserStock)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("own delete must be 200, got %d", rec.Code)
+	}
+}
+
+func TestNextDoesNotCarryStocks(t *testing.T) {
+	s, _, _, _, _, _ := setupTenancy(t)
+	req := httptest.NewRequest(http.MethodGet, "/v1/device/next?size=3", nil)
+	req.Header.Set("Authorization", "Bearer token-a")
+	rec := httptest.NewRecorder()
+	s.deviceNext(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected status %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "stocks") {
+		t.Fatalf("/next must not include stocks: %s", rec.Body.String())
+	}
+}

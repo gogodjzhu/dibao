@@ -25,8 +25,6 @@ export interface AdminSettings extends UserSettings {
   default_interest_threshold: number;
   fetch_interval_minutes: number;
   max_age_hours: number;
-  stocks_enabled: boolean;
-  stocks_refresh_seconds: number;
   interest_model: string;
 }
 
@@ -112,9 +110,6 @@ export interface AdminConfig {
   default_interest_threshold: number;
   fetch_interval_minutes: number;
   max_age_hours: number;
-  stocks_enabled: boolean;
-  stocks_refresh_seconds: number;
-  stocks: { code: string; name: string }[];
   interest_model: string;
   interest_configured: boolean;
   api_key_configured: boolean;

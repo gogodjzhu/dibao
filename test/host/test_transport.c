@@ -110,7 +110,8 @@ static void test_get_and_auth(void)
     net_result_t result = backend_client_next(&cfg, &item);
     assert(result.error == ESP_OK && item.id == 3 && !strcmp(item.title, "Hello"));
     assert(has_authorization && !strcmp(authorization, "Bearer dbt-token"));
-    assert(strstr(last_url, "/v1/device/next?size=") != NULL);
+    assert(strstr(last_url, "/v1/device/next") != NULL);
+    assert(strstr(last_url, "size=") == NULL);
 
     response("", 204);
     item = (content_item_t){0};
@@ -148,6 +149,21 @@ static void test_pairing_and_me(void)
     assert(me.bound && !strcmp(me.device_name, "书桌屏") && !strcmp(me.user_name, "张三"));
 }
 
+static void test_stocks(void)
+{
+    app_config_t cfg = config();
+    response("{\"refresh_seconds\":45,\"watch_count\":1,"
+             "\"stocks\":[{\"code\":\"sh000001\",\"name\":\"上证指数\",\"change_pct\":-0.82}]}", 200);
+    stock_snapshot_t snapshot = {0};
+    net_result_t result = backend_client_stocks(&cfg, &snapshot);
+    assert(result.error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/stocks") != NULL);
+    assert(has_authorization && !strcmp(authorization, "Bearer dbt-token"));
+    assert(snapshot.count == 1 && snapshot.watch_count == 1 && snapshot.refresh_seconds == 45);
+    assert(snapshot.quotes[0].change_bp == -82);
+    assert(!strcmp(snapshot.quotes[0].code, "sh000001"));
+}
+
 static void test_rating(void)
 {
     app_config_t cfg = config();
@@ -172,6 +188,7 @@ int main(void)
     test_get_and_auth();
     test_register();
     test_pairing_and_me();
+    test_stocks();
     test_rating();
     test_errors();
     puts("transport: PASS");

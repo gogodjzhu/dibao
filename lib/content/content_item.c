@@ -1,6 +1,5 @@
 #include "content_item.h"
 #include "config_model.h"
-#include "text_utf8.h"
 #include <cJSON.h>
 #include <math.h>
 #include <string.h>
@@ -12,44 +11,6 @@ static bool copy_field(const cJSON *root, const char *name, char *out, size_t si
     if (!cJSON_IsString(value) || strlen(value->valuestring) >= size) return false;
     strcpy(out, value->valuestring);
     return true;
-}
-
-static bool parse_stock(const cJSON *entry, content_stock_t *out)
-{
-    if (!cJSON_IsObject(entry)) return false;
-
-    const cJSON *name = cJSON_GetObjectItemCaseSensitive(entry, "name");
-    const cJSON *pct  = cJSON_GetObjectItemCaseSensitive(entry, "change_pct");
-    if (!cJSON_IsString(name) || name->valuestring[0] == '\0') return false;
-    if (!cJSON_IsNumber(pct) || !isfinite(pct->valuedouble)) return false;
-
-    /* 名称按完整码点做安全截断，保留原始内容；显示裁剪交给 banner 按像素宽度处理 */
-    text_utf8_copy(name->valuestring, out->name, sizeof(out->name));
-    if (out->name[0] == '\0') return false;
-
-    /* 后端用百分比浮点数传涨跌，固件转成 0.01% 的整数，避免浮点显示误差 */
-    double bp = pct->valuedouble * 100.0;
-    if (!isfinite(bp) || bp < (double)INT32_MIN || bp > (double)INT32_MAX) return false;
-
-    out->change_bp = (int32_t)llround(bp);
-    return true;
-}
-
-/* 行情是可选装饰字段：非法条目逐条丢弃、超出上限直接截断，
- * 任何情况都不能让标题和图片一起解析失败。 */
-static void parse_stocks(const cJSON *root, content_item_t *item)
-{
-    const cJSON *stocks = cJSON_GetObjectItemCaseSensitive(root, "stocks");
-    if (!cJSON_IsArray(stocks)) return;
-
-    int count = 0;
-    const cJSON *entry;
-    cJSON_ArrayForEach(entry, stocks) {
-        if (count >= CONTENT_STOCK_MAX) break;
-        if (!parse_stock(entry, &item->stocks[count])) continue;
-        count++;
-    }
-    item->stock_count = (uint8_t)count;
 }
 
 /* 新鲜度是可选字段：缺失或非法时按默认值（0/未知）处理，不影响内容本身 */
@@ -92,7 +53,6 @@ bool content_item_parse(const char *json, content_item_t *out)
             && copy_field(root, "published_at", item.published_at, sizeof(item.published_at))
             && copy_field(root, "image_url", item.image_url, sizeof(item.image_url))
             && (!item.image_url[0] || config_model_http_url(item.image_url));
-        if (valid) parse_stocks(root, &item);
         if (valid) parse_freshness(root, &item);
     }
     cJSON_Delete(root);

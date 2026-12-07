@@ -1,6 +1,7 @@
 #include "app_state.h"
 #include "config_model.h"
 #include "content_item.h"
+#include "stock_snapshot.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -51,6 +52,8 @@ static void test_urls(void)
     char url[CONFIG_URL_MAX];
     assert(config_model_next_url(&config, url, sizeof(url)));
     assert(!strcmp(url, "http://192.168.1.10:8088/v1/device/next"));
+    assert(config_model_stocks_url(&config, url, sizeof(url)));
+    assert(!strcmp(url, "http://192.168.1.10:8088/v1/device/stocks"));
     assert(config_model_rating_url(&config, 42, url, sizeof(url)));
     assert(!strcmp(url, "http://192.168.1.10:8088/v1/device/rating"));
     assert(config_model_register_url(&config, url, sizeof(url)));
@@ -79,13 +82,41 @@ static void test_hardware_id(void)
 static void test_content_parse(void)
 {
     const char *json = "{\"item_id\":7,\"title\":\"Hello\",\"image_url\":\"http://host/a.jpg\","
-                       "\"published_at\":\"2026-12-04 10:00\",\"age_sec\":120,\"open_count\":2,"
-                       "\"stocks\":[{\"name\":\"上证\",\"change_pct\":0.85},{\"name\":\"NASDAQ\",\"change_pct\":-1.23}]}";
+                       "\"published_at\":\"2026-12-04 10:00\",\"age_sec\":120,\"open_count\":2}";
     content_item_t item;
     assert(content_item_parse(json, &item));
     assert(item.id == 7 && !strcmp(item.title, "Hello") && !strcmp(item.image_url, "http://host/a.jpg"));
-    assert(item.age_sec == 120 && item.open_count == 2 && item.stock_count == 2);
-    assert(item.stocks[0].change_bp == 85 && item.stocks[1].change_bp == -123);
+    assert(item.age_sec == 120 && item.open_count == 2);
+}
+
+static void test_stock_snapshot(void)
+{
+    const char *json = "{\"refresh_seconds\":30,\"watch_count\":2,\"stocks\":["
+                       "{\"code\":\"sh000001\",\"name\":\"上证\",\"change_pct\":0.85},"
+                       "{\"code\":\"usAAPL\",\"name\":\"苹果\",\"change_pct\":-1.23},"
+                       "{\"name\":\"\",\"change_pct\":1.0}]}";
+    stock_snapshot_t snapshot = {0};
+    assert(stock_snapshot_parse(json, &snapshot));
+    assert(snapshot.watch_count == 2 && snapshot.count == 2 && snapshot.refresh_seconds == 30);
+    assert(snapshot.quotes[0].change_bp == 85 && snapshot.quotes[1].change_bp == -123);
+    assert(!strcmp(snapshot.quotes[1].code, "usAAPL"));
+    assert(stock_snapshot_refresh_ms(&snapshot) == 30000);
+
+    // 服务端暂时没抓到行情但用户仍有关注：保留旧报价。
+    stock_snapshot_t empty = {.watch_count = 2, .refresh_seconds = 45};
+    stock_snapshot_apply(&snapshot, &empty);
+    assert(snapshot.count == 2 && snapshot.watch_count == 2 && snapshot.refresh_seconds == 45);
+
+    // 用户清空关注：清空本地缓存，并放慢轮询。
+    stock_snapshot_t none = {0};
+    stock_snapshot_apply(&snapshot, &none);
+    assert(snapshot.count == 0 && snapshot.watch_count == 0);
+    assert(stock_snapshot_refresh_ms(&snapshot) == 60000);
+
+    // 非法响应不修改调用方数据。
+    stock_snapshot_t before = snapshot;
+    assert(!stock_snapshot_parse("not json", &snapshot));
+    assert(!memcmp(&before, &snapshot, sizeof(snapshot)));
 }
 
 static void test_state_machine(void)
@@ -111,6 +142,7 @@ int main(void)
     test_urls();
     test_hardware_id();
     test_content_parse();
+    test_stock_snapshot();
     test_state_machine();
     puts("models: PASS");
     return 0;
