@@ -103,7 +103,7 @@ export function StocksPage() {
   const placeholder = MARKETS.find((item) => item.value === market)?.placeholder;
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%', maxWidth: 900 }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Alert
         type="info"
         showIcon

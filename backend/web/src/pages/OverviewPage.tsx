@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Col, Empty, List, Row, Skeleton, Space, Statistic, Tag, Typography } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { App as AntApp, Alert, Button, Card, Col, Empty, List, Row, Skeleton, Space, Statistic, Tag, Tooltip, Typography } from 'antd';
+import { CopyOutlined, EyeOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { api } from '../api';
 import type { Overview } from '../types';
@@ -15,6 +15,7 @@ function healthTag(feed: Overview['feeds'][number]) {
 }
 
 export function OverviewPage() {
+  const { message } = AntApp.useApp();
   const [data, setData] = useState<Overview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -35,6 +36,15 @@ export function OverviewPage() {
     void load();
   }, []);
 
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      message.success('已复制 NFC 链接');
+    } catch {
+      message.warning('复制失败，请手动选择文本');
+    }
+  }
+
   if (loading && !data) return <Skeleton active paragraph={{ rows: 8 }} />;
 
   return (
@@ -49,7 +59,6 @@ export function OverviewPage() {
         <Col xs={12} md={8} xl={4}><Card><Statistic title="今日新内容" value={data?.counts.items_today ?? 0} /></Card></Col>
         <Col xs={12} md={8} xl={4}><Card><Statistic title="评分" value={data?.counts.ratings ?? 0} /></Card></Col>
         <Col xs={12} md={8} xl={4}><Card><Statistic title="NFC 打开" value={data?.counts.nfc_opens ?? 0} /></Card></Col>
-        <Col xs={12} md={8} xl={4}><Card><Statistic title="待评分" value={data?.interest.pending ?? 0} /></Card></Col>
       </Row>
 
       <Row gutter={[16, 16]}>
@@ -61,7 +70,7 @@ export function OverviewPage() {
                 renderItem={(feed) => (
                   <List.Item>
                     <List.Item.Meta
-                      title={<Space><Text strong>{feed.name}</Text>{healthTag(feed)}</Space>}
+                      title={<Space size={6}>{healthTag(feed)}<Text strong>{feed.name}</Text></Space>}
                       description={<Text type="secondary" ellipsis style={{ maxWidth: 360 }}>{feed.url}</Text>}
                     />
                     <Text type="secondary">{feed.item_count} 条</Text>
@@ -77,12 +86,32 @@ export function OverviewPage() {
               <List
                 dataSource={data.devices}
                 renderItem={(device) => (
-                  <List.Item>
+                  <List.Item
+                    actions={[
+                      <Tooltip key="preview" title="预览 NFC 链接">
+                        <Button
+                          type="text"
+                          size="small"
+                          icon={<EyeOutlined />}
+                          onClick={() => window.open(device.nfc_url, '_blank', 'noopener,noreferrer')}
+                        />
+                      </Tooltip>,
+                      <Tooltip key="copy" title="复制 NFC 链接">
+                        <Button type="text" size="small" icon={<CopyOutlined />} onClick={() => void copy(device.nfc_url)} />
+                      </Tooltip>,
+                    ]}
+                  >
                     <List.Item.Meta
-                      title={<Space><Text strong>{device.name || device.device_id}</Text>{device.online ? <Tag color="green">在线</Tag> : <Tag>离线</Tag>}</Space>}
-                      description={device.current_title || '还没有展示内容'}
+                      title={<Space size={6}>{device.online ? <Tag color="green">在线</Tag> : <Tag>离线</Tag>}<Text strong>{device.name || device.device_id}</Text></Space>}
+                      description={
+                        <Space direction="vertical" size={0}>
+                          <Text>{device.current_title || '还没有展示内容'}</Text>
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            {device.last_seen ? dayjs(device.last_seen).format('MM-DD HH:mm') : '从未连接'}
+                          </Text>
+                        </Space>
+                      }
                     />
-                    <Text type="secondary">{device.last_seen ? dayjs(device.last_seen).format('MM-DD HH:mm') : '从未连接'}</Text>
                   </List.Item>
                 )}
               />

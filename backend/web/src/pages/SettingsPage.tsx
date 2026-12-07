@@ -13,7 +13,7 @@ export function SettingsPage() {
   const [globalTranslation, setGlobalTranslation] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [form] = Form.useForm<{ current_password: string; new_password: string }>();
+  const [form] = Form.useForm<{ current_password: string; new_password: string; confirm_password: string }>();
 
   useEffect(() => {
     api.settings().then((value) => {
@@ -36,7 +36,7 @@ export function SettingsPage() {
     }
   }
 
-  async function changePassword(values: { current_password: string; new_password: string }) {
+  async function changePassword(values: { current_password: string; new_password: string; confirm_password: string }) {
     setError('');
     try {
       await api.changePassword(values.current_password, values.new_password);
@@ -48,7 +48,7 @@ export function SettingsPage() {
   }
 
   return (
-    <Space direction="vertical" size={16} style={{ width: '100%', maxWidth: 720 }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       <Card title="账号">
         <Space direction="vertical" size={2}>
           <Text strong>{user?.display_name}</Text>
@@ -73,6 +73,22 @@ export function SettingsPage() {
             <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
           </Form.Item>
           <Form.Item name="new_password" label="新密码" rules={[{ required: true, min: 8, message: '至少 8 位' }]}>
+            <Input.Password prefix={<LockOutlined />} autoComplete="new-password" />
+          </Form.Item>
+          <Form.Item
+            name="confirm_password"
+            label="确认新密码"
+            dependencies={['new_password']}
+            rules={[
+              { required: true, message: '请再次输入新密码' },
+              ({ getFieldValue }) => ({
+                validator(_, value) {
+                  if (!value || getFieldValue('new_password') === value) return Promise.resolve();
+                  return Promise.reject(new Error('两次输入的新密码不一致'));
+                },
+              }),
+            ]}
+          >
             <Input.Password prefix={<LockOutlined />} autoComplete="new-password" />
           </Form.Item>
           <Button type="primary" htmlType="submit">更新密码</Button>
