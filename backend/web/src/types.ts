@@ -20,9 +20,15 @@ export interface UserSettings {
   updated_at?: string;
 }
 
+export interface BuildInfo {
+  version: string;
+  revision: string;
+}
+
 export interface AuthPayload {
   user: User;
   settings: UserSettings;
+  build?: BuildInfo;
 }
 
 export interface Feed {

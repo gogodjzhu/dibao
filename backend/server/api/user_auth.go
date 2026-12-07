@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"dibao/backend/internal/buildinfo"
 	"dibao/backend/server/auth"
 	"dibao/backend/server/database"
 	"dibao/backend/server/models"
@@ -46,6 +47,7 @@ type userPayload struct {
 type sessionPayload struct {
 	User     userPayload         `json:"user"`
 	Settings models.UserSettings `json:"settings"`
+	Build    buildinfo.Info      `json:"build"`
 }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +117,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Auth.SetUserCookie(w, raw)
 	userSettings, _ := database.GetUserSettings(s.DB, user.ID)
-	writeJSON(w, http.StatusCreated, sessionPayload{User: toUserPayload(&user), Settings: userSettings})
+	writeJSON(w, http.StatusCreated, sessionPayload{User: toUserPayload(&user), Settings: userSettings, Build: buildinfo.Current()})
 }
 
 var errInviteInvalid = errors.New("邀请码无效")
@@ -174,7 +176,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Auth.SetUserCookie(w, raw)
 	userSettings, _ := database.GetUserSettings(s.DB, user.ID)
-	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(&user), Settings: userSettings})
+	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(&user), Settings: userSettings, Build: buildinfo.Current()})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +194,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(user), Settings: settings})
+	writeJSON(w, http.StatusOK, sessionPayload{User: toUserPayload(user), Settings: settings, Build: buildinfo.Current()})
 }
 
 type passwordRequest struct {

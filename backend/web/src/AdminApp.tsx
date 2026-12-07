@@ -35,13 +35,17 @@ const NAV = [
   { key: '/audit', label: '审计日志', icon: <AuditOutlined /> },
 ];
 
-function Shell() {
+interface ShellProps {
+  mode: ThemeMode;
+  onModeChange: (mode: ThemeMode) => void;
+}
+
+function Shell({ mode, onModeChange }: ShellProps) {
   const { token } = antdTheme.useToken();
   const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
   const location = useLocation();
   const { admin, logout } = useAdminAuth();
-  const { mode, setMode } = useThemeMode();
   const [collapsed, setCollapsed] = useState(false);
   const compact = !screens.lg;
   const selected = NAV.find((item) => item.key !== '/' && location.pathname.startsWith(item.key))?.key ?? '/';
@@ -84,7 +88,7 @@ function Shell() {
             <Segmented<ThemeMode>
               size="small"
               value={mode}
-              onChange={setMode}
+              onChange={onModeChange}
               options={[
                 { value: 'auto', icon: <DesktopOutlined />, title: '跟随系统' },
                 { value: 'light', icon: <SunOutlined />, title: '浅色' },
@@ -115,7 +119,8 @@ function Shell() {
 }
 
 export default function AdminApp() {
-  const { dark } = useThemeMode();
+  // 主题状态只在这里持有，避免 Shell 与 ConfigProvider 各自读写 localStorage 而不同步。
+  const { mode, setMode, dark } = useThemeMode();
   const algorithm = dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
   return (
     <ConfigProvider locale={zhCN} theme={{ algorithm, token: { colorPrimary: '#1677ff', borderRadius: 8, fontSize: 14 } }}>
@@ -124,7 +129,7 @@ export default function AdminApp() {
           <AdminAuthProvider>
             <Routes>
               <Route path="/login" element={<AdminLoginPage />} />
-              <Route path="/*" element={<RequireAdmin><Shell /></RequireAdmin>} />
+              <Route path="/*" element={<RequireAdmin><Shell mode={mode} onModeChange={setMode} /></RequireAdmin>} />
             </Routes>
           </AdminAuthProvider>
         </BrowserRouter>

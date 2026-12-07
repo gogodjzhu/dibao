@@ -38,14 +38,23 @@ const NAV = [
   { key: '/settings', label: '设置', icon: <SettingOutlined /> },
 ];
 
-function Shell() {
+interface ShellProps {
+  mode: ThemeMode;
+  onModeChange: (mode: ThemeMode) => void;
+}
+
+function Shell({ mode, onModeChange }: ShellProps) {
   const { token } = antdTheme.useToken();
   const screens = Grid.useBreakpoint();
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, logout } = useAuth();
-  const { mode, setMode } = useThemeMode();
+  const { user, build, logout } = useAuth();
   const compact = !screens.md;
+  const baseVersion = build?.version.split('-')[0];
+  const versionLabel = baseVersion?.startsWith('v')
+    ? `${baseVersion}${build?.version === baseVersion ? '' : ' · 开发版'}`
+    : '开发版';
+  const footerText = build ? `dibao · 多租户 RSS 显示平台 · ${versionLabel}` : 'dibao · 多租户 RSS 显示平台';
   const active = NAV.find((item) => item.key !== '/' && location.pathname.startsWith(item.key))?.key ?? '/';
 
   return (
@@ -67,7 +76,7 @@ function Shell() {
           <Segmented<ThemeMode>
             size="small"
             value={mode}
-            onChange={setMode}
+            onChange={onModeChange}
             options={[
               { value: 'auto', icon: <DesktopOutlined />, title: '跟随系统' },
               { value: 'light', icon: <SunOutlined />, title: '浅色' },
@@ -103,14 +112,17 @@ function Shell() {
         </Routes>
       </Layout.Content>
       <Layout.Footer style={{ textAlign: 'center', padding: '8px 16px 20px' }}>
-        <Text type="secondary" style={{ fontSize: 12 }}>dibao · 多租户 RSS 显示平台</Text>
+        <Tooltip title={build ? `${build.version} · ${build.revision}` : undefined}>
+          <Text type="secondary" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{footerText}</Text>
+        </Tooltip>
       </Layout.Footer>
     </Layout>
   );
 }
 
 export default function App() {
-  const { mode, dark } = useThemeMode();
+  // 主题状态只在这里持有，避免 Shell 与 ConfigProvider 各自读写 localStorage 而不同步。
+  const { mode, setMode, dark } = useThemeMode();
   const algorithm = dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
   return (
     <ConfigProvider locale={zhCN} theme={{ algorithm, token: { colorPrimary: '#1677ff', borderRadius: 8, fontSize: 14 } }}>
@@ -121,7 +133,7 @@ export default function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/pair" element={<RequireAuth><PairPage /></RequireAuth>} />
-              <Route path="/*" element={<RequireAuth><Shell /></RequireAuth>} />
+              <Route path="/*" element={<RequireAuth><Shell mode={mode} onModeChange={setMode} /></RequireAuth>} />
             </Routes>
           </AuthProvider>
         </BrowserRouter>
