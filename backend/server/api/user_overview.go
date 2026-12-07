@@ -108,12 +108,12 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":       toUserPayload(user),
-		"counts":     counts,
-		"feeds":      feeds,
-		"devices":    deviceViews,
-		"recent":     recent,
-		"interest":   interestStatus,
+		"user":        toUserPayload(user),
+		"counts":      counts,
+		"feeds":       feeds,
+		"devices":     deviceViews,
+		"recent":      recent,
+		"interest":    interestStatus,
 		"server_time": now,
 	})
 }

@@ -103,7 +103,7 @@ GET  /v1/device/me         Bearer
 GET  /v1/device/pairing    Bearer → {status: pending|bound|expired, ...}
 POST /v1/device/pairing/refresh Bearer
 GET  /v1/device/next       Bearer
-GET  /v1/device/stocks     Bearer → {refresh_seconds, watch_count, stocks:[{code,name,change_pct}]}
+GET  /v1/device/stocks     Bearer → {refresh_seconds, watch_count, stocks:[{code,name,alias?,change_pct}]}
 POST /v1/device/rating     Bearer {item_id, rating}
 ```
 
@@ -116,7 +116,7 @@ POST /v1/device/rating     Bearer {item_id, rating}
 - 1.3/1.9 寸 ST7789 320×240；BOOT 键（GPIO0）单击下一条、双击评分（0～5 循环，5 秒无操作提交，0 分退出）。
 - 评分暂停轮播，提交反馈 1 秒后恢复；评分期间候选内容等待。
 - 配对页：标题、二维码、配对码、服务器地址、等待提示；二维码依赖 `LV_USE_QRCODE` 与 `LV_USE_CANVAS`。
-- 行情左栏逐条滚动，右侧时间+标题；蓝色竖线表示轮播进度。行情来自独立快照，刷新不阻塞内容轮播，新数据在下一张内容渲染时生效。
+- 行情左栏逐条滚动，右侧时间+标题；蓝色竖线表示轮播进度。行情来自独立快照，刷新不阻塞内容轮播，新数据在下一张内容渲染时生效。有别名时优先显示别名。
 - 支持 180° 翻转（`display_flip`，保存后重启生效）。
 
 ## 诊断

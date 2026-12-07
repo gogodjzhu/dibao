@@ -26,12 +26,24 @@ const (
 	refreshTimeout        = 20 * time.Second
 )
 
+// MaxDeviceStocks 是单次设备响应携带的行情条数，与固件一个展示周期
+// 能滚完的数量一致；用户关注更多时按设备轮换窗口。
+const MaxDeviceStocks = 20
+
+// DeviceQuote 是设备端展示所需的行情；Alias 非空时固件优先显示别名。
+type DeviceQuote struct {
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Alias     string  `json:"alias,omitempty"`
+	ChangePct float64 `json:"change_pct"`
+}
+
 // Snapshot 是设备端一次行情请求的完整响应。
 // WatchCount 让固件区分“用户没有关注”和“暂时没有抓到行情”。
 type Snapshot struct {
 	RefreshSeconds int           `json:"refresh_seconds"`
 	WatchCount     int           `json:"watch_count"`
-	Stocks         []quote.Quote `json:"stocks"`
+	Stocks         []DeviceQuote `json:"stocks"`
 }
 
 type Service struct {
@@ -41,6 +53,9 @@ type Service struct {
 
 	mu     sync.RWMutex
 	quotes map[string]quote.Quote
+
+	cursorMu sync.Mutex
+	cursors  map[string]int
 
 	// 以下字段只在刷新协程内读写，用于避免故障期间每轮重复刷日志
 	lastErr     string
@@ -62,6 +77,7 @@ func New(provider quote.Provider, watchlistSvc *watchlist.Service, refreshSecond
 		provider:  provider,
 		interval:  time.Duration(refreshSeconds) * time.Second,
 		quotes:    make(map[string]quote.Quote),
+		cursors:   make(map[string]int),
 		kick:      make(chan struct{}, 1),
 		stopCh:    make(chan struct{}),
 	}
@@ -183,8 +199,15 @@ func (s *Service) QuotesFor(codes []string) map[string]quote.Quote {
 	return out
 }
 
-// SnapshotFor 按用户关注顺序组装设备响应。
+// SnapshotFor 返回用户全部关注行情，主要供测试和非设备场景使用。
 func (s *Service) SnapshotFor(ctx context.Context, userID uint) (Snapshot, error) {
+	return s.SnapshotForDevice(ctx, userID, "", 0)
+}
+
+// SnapshotForDevice 按用户关注顺序组装设备响应。
+// limit 大于 0 且关注数超过 limit 时，按设备轮换窗口返回 limit 条；
+// watch_count 始终是用户关注总数，固件据此判断是否清空本地行情。
+func (s *Service) SnapshotForDevice(ctx context.Context, userID uint, deviceID string, limit int) (Snapshot, error) {
 	items, err := s.watchlist.List(ctx, userID)
 	if err != nil {
 		return Snapshot{}, err
@@ -196,16 +219,38 @@ func (s *Service) SnapshotFor(ctx context.Context, userID uint) (Snapshot, error
 	}
 	quotes := s.QuotesFor(codes)
 
+	available := make([]DeviceQuote, 0, len(items))
+	for _, item := range items {
+		if price, ok := quotes[item.Code]; ok {
+			available = append(available, DeviceQuote{
+				Code: item.Code, Name: price.Name, Alias: item.Alias, ChangePct: price.ChangePct,
+			})
+		}
+	}
+
 	out := Snapshot{
 		RefreshSeconds: s.RefreshSeconds(),
 		WatchCount:     len(items),
-		Stocks:         make([]quote.Quote, 0, len(quotes)),
+		Stocks:         make([]DeviceQuote, 0, len(available)),
 	}
-	for _, item := range items {
-		if price, ok := quotes[item.Code]; ok {
-			out.Stocks = append(out.Stocks, price)
+
+	if limit <= 0 || len(available) <= limit {
+		out.Stocks = append(out.Stocks, available...)
+		if deviceID != "" {
+			s.cursorMu.Lock()
+			s.cursors[deviceID] = 0
+			s.cursorMu.Unlock()
 		}
+		return out, nil
 	}
+
+	s.cursorMu.Lock()
+	start := s.cursors[deviceID] % len(available)
+	for i := 0; i < limit; i++ {
+		out.Stocks = append(out.Stocks, available[(start+i)%len(available)])
+	}
+	s.cursors[deviceID] = (start + limit) % len(available)
+	s.cursorMu.Unlock()
 	return out, nil
 }
 

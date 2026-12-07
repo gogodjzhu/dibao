@@ -3,6 +3,7 @@ package stocks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -71,7 +72,7 @@ func setup(t *testing.T, p *fakeProvider) (*Service, *gorm.DB) {
 
 func TestSnapshotForKeepsWatchlistOrder(t *testing.T) {
 	db := newDB(t)
-	_ = db.Create(&models.UserStock{UserID: 1, Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.UserStock{UserID: 1, Code: "sh600519", Name: "贵州茅台", Alias: "茅台"}).Error
 	_ = db.Create(&models.UserStock{UserID: 1, Code: "hk00700", Name: "腾讯控股"}).Error
 	_ = db.Create(&models.UserStock{UserID: 2, Code: "sz000001", Name: "平安银行"}).Error
 
@@ -93,10 +94,55 @@ func TestSnapshotForKeepsWatchlistOrder(t *testing.T) {
 	if got.Stocks[0].Code != "sh600519" || got.Stocks[1].Code != "hk00700" {
 		t.Fatalf("watchlist order must be preserved: %+v", got.Stocks)
 	}
+	if got.Stocks[0].Alias != "茅台" || got.Stocks[1].Alias != "" {
+		t.Fatalf("alias must be carried into device quotes: %+v", got.Stocks)
+	}
 
 	other, _ := svc.SnapshotFor(context.Background(), 2)
 	if other.WatchCount != 1 || len(other.Stocks) != 1 || other.Stocks[0].Code != "sz000001" {
 		t.Fatalf("tenant isolation failed: %+v", other)
+	}
+}
+
+func TestDeviceSnapshotRotates(t *testing.T) {
+	db := newDB(t)
+	p := &fakeProvider{quotes: map[string]quote.Quote{}}
+	for i := 0; i < 25; i++ {
+		code := fmt.Sprintf("sh%06d", 600000+i)
+		_ = db.Create(&models.UserStock{UserID: 1, Code: code, Name: fmt.Sprintf("S%d", i)}).Error
+		p.quotes[code] = quote.Quote{Code: code, Name: fmt.Sprintf("S%d", i), ChangePct: 1}
+	}
+	svc := New(p, watchlist.New(db, p), 30)
+	svc.refresh()
+
+	first, err := svc.SnapshotForDevice(context.Background(), 1, "dev", MaxDeviceStocks)
+	if err != nil {
+		t.Fatalf("first window: %v", err)
+	}
+	if first.WatchCount != 25 || len(first.Stocks) != MaxDeviceStocks {
+		t.Fatalf("unexpected first window: %+v", first)
+	}
+	if first.Stocks[0].Code != "sh600000" {
+		t.Fatalf("first window should start at first stock, got %+v", first.Stocks[0])
+	}
+
+	second, _ := svc.SnapshotForDevice(context.Background(), 1, "dev", MaxDeviceStocks)
+	if len(second.Stocks) != MaxDeviceStocks || second.Stocks[0].Code != "sh600020" {
+		t.Fatalf("second window should start at stock 20, got %+v", second.Stocks[0])
+	}
+	if second.Stocks[5].Code != "sh600000" {
+		t.Fatalf("second window should wrap to first stock at index 5, got %+v", second.Stocks[5])
+	}
+
+	third, _ := svc.SnapshotForDevice(context.Background(), 1, "dev", MaxDeviceStocks)
+	if third.Stocks[0].Code != "sh600015" {
+		t.Fatalf("third window should start at stock 15, got %+v", third.Stocks[0])
+	}
+
+	// 另一台设备从自己的起点开始，不受第一台影响。
+	other, _ := svc.SnapshotForDevice(context.Background(), 1, "dev-2", MaxDeviceStocks)
+	if other.Stocks[0].Code != "sh600000" {
+		t.Fatalf("other device must start at beginning, got %+v", other.Stocks[0])
 	}
 }
 

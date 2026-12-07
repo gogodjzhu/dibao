@@ -85,7 +85,7 @@ PATCH /api/devices/{id}
 POST /api/devices/{id}/unbind
 GET/PUT /api/interest
 GET/PUT /api/settings
-GET/POST /api/stocks; DELETE /api/stocks/{id}
+GET/POST /api/stocks; PATCH/DELETE /api/stocks/{id}
 ```
 
 ## 管理 API（节选，前缀 `<admin.path>/api`）

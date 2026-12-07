@@ -110,7 +110,9 @@ export const api = {
     json<{ translation_display: boolean; translation_enabled: boolean }>('/api/settings', 'PUT', { translation_display }),
 
   stocks: () => request<{ refresh_seconds: number; stocks: StockItem[] }>('/api/stocks'),
-  addStock: (market: string, code: string) => json<StockItem>('/api/stocks', 'POST', { market, code }),
+  addStock: (market: string, code: string, alias = '') =>
+    json<StockItem>('/api/stocks', 'POST', { market, code, alias }),
+  updateStockAlias: (id: number, alias: string) => json<StockItem>(`/api/stocks/${id}`, 'PATCH', { alias }),
   deleteStock: (id: number) => request<{ ok: boolean }>(`/api/stocks/${id}`, { method: 'DELETE' }),
 };
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"dibao/backend/server/models"
@@ -69,7 +70,7 @@ func provider() *fakeProvider {
 func TestAddNormalizesAndValidates(t *testing.T) {
 	svc := New(newDB(t), provider())
 
-	item, price, err := svc.Add(context.Background(), 1, quote.MarketHK, "700")
+	item, price, err := svc.Add(context.Background(), 1, quote.MarketHK, "700", "")
 	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
@@ -83,7 +84,7 @@ func TestAddNormalizesAndValidates(t *testing.T) {
 	// 非法代码不应触达数据源
 	p := provider()
 	svc = New(newDB(t), p)
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "123"); !errors.Is(err, quote.ErrInvalidCode) {
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "123", ""); !errors.Is(err, quote.ErrInvalidCode) {
 		t.Fatalf("expected ErrInvalidCode, got %v", err)
 	}
 	if len(p.calls) != 0 {
@@ -91,13 +92,52 @@ func TestAddNormalizesAndValidates(t *testing.T) {
 	}
 }
 
+func TestAlias(t *testing.T) {
+	svc := New(newDB(t), provider())
+
+	item, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", "茅台")
+	if err != nil {
+		t.Fatalf("Add with alias: %v", err)
+	}
+	if item.Alias != "茅台" {
+		t.Fatalf("expected alias 茅台, got %q", item.Alias)
+	}
+
+	updated, err := svc.UpdateAlias(context.Background(), 1, item.ID, "  白酒  ")
+	if err != nil {
+		t.Fatalf("UpdateAlias: %v", err)
+	}
+	if updated.Alias != "白酒" {
+		t.Fatalf("alias must be trimmed, got %q", updated.Alias)
+	}
+
+	// 跨租户更新必须失败
+	if _, err := svc.UpdateAlias(context.Background(), 2, item.ID, "别人的"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("expected not found for other tenant, got %v", err)
+	}
+
+	// 过长别名被拒绝
+	if _, err := svc.UpdateAlias(context.Background(), 1, item.ID, strings.Repeat("茅", 33)); !errors.Is(err, ErrAliasTooLong) {
+		t.Fatalf("expected ErrAliasTooLong, got %v", err)
+	}
+
+	// 清空别名恢复行情名称
+	cleared, err := svc.UpdateAlias(context.Background(), 1, item.ID, " ")
+	if err != nil {
+		t.Fatalf("clear alias: %v", err)
+	}
+	if cleared.Alias != "" {
+		t.Fatalf("expected empty alias, got %q", cleared.Alias)
+	}
+}
+
 func TestAddRejectsDuplicateAndLimit(t *testing.T) {
 	svc := New(newDB(t), provider())
 
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519"); err != nil {
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", ""); err != nil {
 		t.Fatalf("first add: %v", err)
 	}
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519"); !errors.Is(err, ErrDuplicate) {
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", ""); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("expected ErrDuplicate, got %v", err)
 	}
 
@@ -107,7 +147,7 @@ func TestAddRejectsDuplicateAndLimit(t *testing.T) {
 			t.Fatalf("seed: %v", err)
 		}
 	}
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSZ, "000001"); !errors.Is(err, ErrLimitReached) {
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSZ, "000001", ""); !errors.Is(err, ErrLimitReached) {
 		t.Fatalf("expected ErrLimitReached, got %v", err)
 	}
 }
@@ -125,11 +165,11 @@ func TestTenantIsolation(t *testing.T) {
 	db := newDB(t)
 	svc := New(db, provider())
 
-	item1, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519")
+	item1, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", "")
 	if err != nil {
 		t.Fatalf("add user1: %v", err)
 	}
-	if _, _, err := svc.Add(context.Background(), 2, quote.MarketSZ, "000001"); err != nil {
+	if _, _, err := svc.Add(context.Background(), 2, quote.MarketSZ, "000001", ""); err != nil {
 		t.Fatalf("add user2: %v", err)
 	}
 
@@ -180,7 +220,7 @@ func TestCodesAreDeduplicated(t *testing.T) {
 func TestProviderErrorPropagates(t *testing.T) {
 	p := &fakeProvider{err: quote.ErrUpstream}
 	svc := New(newDB(t), p)
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketUS, "AAPL"); !errors.Is(err, quote.ErrUpstream) {
+	if _, _, err := svc.Add(context.Background(), 1, quote.MarketUS, "AAPL", ""); !errors.Is(err, quote.ErrUpstream) {
 		t.Fatalf("expected ErrUpstream, got %v", err)
 	}
 }

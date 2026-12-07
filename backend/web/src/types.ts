@@ -8,6 +8,7 @@ export interface StockItem {
   id: number;
   code: string;
   name: string;
+  alias: string;
   has_quote: boolean;
   change_pct?: number;
 }

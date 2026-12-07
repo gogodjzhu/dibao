@@ -153,7 +153,7 @@ static void test_stocks(void)
 {
     app_config_t cfg = config();
     response("{\"refresh_seconds\":45,\"watch_count\":1,"
-             "\"stocks\":[{\"code\":\"sh000001\",\"name\":\"上证指数\",\"change_pct\":-0.82}]}", 200);
+             "\"stocks\":[{\"code\":\"sh000001\",\"name\":\"上证指数\",\"alias\":\"大盘\",\"change_pct\":-0.82}]}", 200);
     stock_snapshot_t snapshot = {0};
     net_result_t result = backend_client_stocks(&cfg, &snapshot);
     assert(result.error == ESP_OK);
@@ -162,6 +162,7 @@ static void test_stocks(void)
     assert(snapshot.count == 1 && snapshot.watch_count == 1 && snapshot.refresh_seconds == 45);
     assert(snapshot.quotes[0].change_bp == -82);
     assert(!strcmp(snapshot.quotes[0].code, "sh000001"));
+    assert(!strcmp(snapshot.quotes[0].alias, "大盘"));
 }
 
 static void test_rating(void)

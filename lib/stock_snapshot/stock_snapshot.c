@@ -32,6 +32,11 @@ static bool parse_quote(const cJSON *entry, stock_quote_t *out)
     if (cJSON_IsString(code) && code->valuestring) {
         snprintf(out->code, sizeof(out->code), "%s", code->valuestring);
     }
+
+    const cJSON *alias = cJSON_GetObjectItemCaseSensitive(entry, "alias");
+    if (cJSON_IsString(alias) && alias->valuestring) {
+        text_utf8_copy(alias->valuestring, out->alias, sizeof(out->alias));
+    }
     return true;
 }
 

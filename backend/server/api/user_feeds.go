@@ -105,11 +105,11 @@ func (s *Server) listFeeds(w http.ResponseWriter, r *http.Request) {
 }
 
 type feedInput struct {
-	URL                   string  `json:"url"`
-	Name                  string  `json:"name"`
-	Alias                 string  `json:"alias"`
-	Enabled               *bool   `json:"enabled"`
-	InterestFilterEnabled *bool   `json:"interest_filter_enabled"`
+	URL                   string `json:"url"`
+	Name                  string `json:"name"`
+	Alias                 string `json:"alias"`
+	Enabled               *bool  `json:"enabled"`
+	InterestFilterEnabled *bool  `json:"interest_filter_enabled"`
 }
 
 func (s *Server) createFeed(w http.ResponseWriter, r *http.Request) {
@@ -366,20 +366,20 @@ func writeCollectorError(w http.ResponseWriter, err error) {
 }
 
 type itemRow struct {
-	ID                     uint       `json:"id"`
-	Title                  string     `json:"-"`
-	TranslatedTitle        string     `json:"-"`
-	URL                    string     `json:"url"`
-	PublishedAt            *time.Time `json:"published_at"`
-	CreatedAt              time.Time  `json:"created_at"`
-	ImageKey               string     `json:"-"`
-	InterestScore          *float64   `json:"interest_score"`
-	InterestStatus         string     `json:"interest_status"`
-	InterestPolicy         string     `json:"-"`
-	InterestModel          string     `json:"interest_model"`
-	InterestConfidence     *float64   `json:"interest_confidence"`
-	InterestScoredAt       *time.Time `json:"interest_scored_at"`
-	InterestError          string     `json:"interest_error"`
+	ID                 uint       `json:"id"`
+	Title              string     `json:"-"`
+	TranslatedTitle    string     `json:"-"`
+	URL                string     `json:"url"`
+	PublishedAt        *time.Time `json:"published_at"`
+	CreatedAt          time.Time  `json:"created_at"`
+	ImageKey           string     `json:"-"`
+	InterestScore      *float64   `json:"interest_score"`
+	InterestStatus     string     `json:"interest_status"`
+	InterestPolicy     string     `json:"-"`
+	InterestModel      string     `json:"interest_model"`
+	InterestConfidence *float64   `json:"interest_confidence"`
+	InterestScoredAt   *time.Time `json:"interest_scored_at"`
+	InterestError      string     `json:"interest_error"`
 }
 
 func (s *Server) listFeedItems(w http.ResponseWriter, r *http.Request) {
@@ -446,13 +446,13 @@ func (s *Server) listFeedItems(w http.ResponseWriter, r *http.Request) {
 			display = row.TranslatedTitle
 		}
 		out = append(out, map[string]any{
-			"id": row.ID,
-			"title": display,
-			"original_title": original,
+			"id":               row.ID,
+			"title":            display,
+			"original_title":   original,
 			"translated_title": row.TranslatedTitle,
-			"url": row.URL,
-			"published_at": row.PublishedAt,
-			"created_at": row.CreatedAt,
+			"url":              row.URL,
+			"published_at":     row.PublishedAt,
+			"created_at":       row.CreatedAt,
 			"image_url": func() string {
 				if row.ImageKey != "" {
 					return "/image/" + row.ImageKey + ".jpg"
@@ -462,13 +462,13 @@ func (s *Server) listFeedItems(w http.ResponseWriter, r *http.Request) {
 				}
 				return "/image/cover/" + source.CoverKey + ".jpg"
 			}(),
-			"interest_score": row.InterestScore,
-			"interest_status": row.InterestStatus,
-			"interest_stale": row.InterestPolicy != policy && row.InterestStatus == "succeeded",
-			"interest_model": row.InterestModel,
+			"interest_score":      row.InterestScore,
+			"interest_status":     row.InterestStatus,
+			"interest_stale":      row.InterestPolicy != policy && row.InterestStatus == "succeeded",
+			"interest_model":      row.InterestModel,
 			"interest_confidence": row.InterestConfidence,
-			"interest_scored_at": row.InterestScoredAt,
-			"interest_error": row.InterestError,
+			"interest_scored_at":  row.InterestScoredAt,
+			"interest_error":      row.InterestError,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -553,4 +553,3 @@ func (s *Server) interestReady(userID uint) bool {
 	}
 	return strings.TrimSpace(settings.InterestPreferences) != ""
 }
-

@@ -8,6 +8,7 @@
 #include "network_worker.h"
 #include "stock_snapshot.h"
 #include "ui_animation.h"
+#include "ui_limits.h"
 #include "wifi_manager.h"
 #include "sdkconfig.h"
 
@@ -485,7 +486,14 @@ static void receive_results(int64_t now)
             }
             if (result.api.error == ESP_OK) {
                 stock_snapshot_apply(&s_app.stocks, &result.stocks);
-                s_app.stocks_retry_at = now + stock_snapshot_refresh_ms(&s_app.stocks);
+                /* 轮询间隔不短于内容展示周期：服务端按请求轮换窗口，
+                 * 避免关注数超过单屏上限时跳过某些股票。 */
+                int64_t interval = stock_snapshot_refresh_ms(&s_app.stocks);
+                app_config_t cfg;
+                app_config_get_active(&cfg);
+                int64_t display = cfg.next_interval_ms ? (int64_t)cfg.next_interval_ms : UI_DISPLAY_MS;
+                if (interval < display) interval = display;
+                s_app.stocks_retry_at = now + interval;
             } else {
                 /* 行情失败不参与内容失败计数，避免行情源异常拖垮设备。 */
                 ESP_LOGW(TAG, "行情刷新失败: %s，HTTP=%d",

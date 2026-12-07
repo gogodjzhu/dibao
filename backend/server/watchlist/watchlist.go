@@ -6,19 +6,20 @@ package watchlist
 import (
 	"context"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"dibao/backend/server/models"
 	"dibao/backend/server/quote"
 	"gorm.io/gorm"
 )
 
-// MaxPerUser 与固件 UI_STOCK_MAX（默认 20）保持一致，
-// 保证一次展示周期内能把用户关注全部滚完。
-const MaxPerUser = 20
+const MaxPerUser = 200
 
 var (
 	ErrLimitReached = errors.New("关注列表已达上限")
 	ErrDuplicate    = errors.New("股票已在关注列表中")
+	ErrAliasTooLong = errors.New("别名最多 32 个字符")
 )
 
 type Service struct {
@@ -42,8 +43,12 @@ func (s *Service) List(ctx context.Context, userID uint) ([]models.UserStock, er
 
 // Add 先向数据源校验代号，再落库；返回的 Quote 可直接写入行情缓存，
 // 让用户添加后立刻看到价格，而不必等下一轮全局刷新。
-func (s *Service) Add(ctx context.Context, userID uint, market quote.Market, rawCode string) (models.UserStock, quote.Quote, error) {
+func (s *Service) Add(ctx context.Context, userID uint, market quote.Market, rawCode, alias string) (models.UserStock, quote.Quote, error) {
 	code, err := quote.Normalize(market, rawCode)
+	if err != nil {
+		return models.UserStock{}, quote.Quote{}, err
+	}
+	alias, err = normalizeAlias(alias)
 	if err != nil {
 		return models.UserStock{}, quote.Quote{}, err
 	}
@@ -72,7 +77,7 @@ func (s *Service) Add(ctx context.Context, userID uint, market quote.Market, raw
 		return models.UserStock{}, quote.Quote{}, err
 	}
 
-	stock := models.UserStock{UserID: userID, Code: code, Name: item.Name}
+	stock := models.UserStock{UserID: userID, Code: code, Name: item.Name, Alias: alias}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&models.UserStock{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
@@ -100,6 +105,35 @@ func (s *Service) Add(ctx context.Context, userID uint, market quote.Market, raw
 		return models.UserStock{}, quote.Quote{}, err
 	}
 	return stock, item, nil
+}
+
+// UpdateAlias 只更新当前用户的关注项；别名可以为空，表示恢复显示行情名称。
+func (s *Service) UpdateAlias(ctx context.Context, userID, id uint, alias string) (models.UserStock, error) {
+	text, err := normalizeAlias(alias)
+	if err != nil {
+		return models.UserStock{}, err
+	}
+	result := s.db.WithContext(ctx).Model(&models.UserStock{}).
+		Where("user_id = ? AND id = ?", userID, id).
+		Update("alias", text)
+	if result.Error != nil {
+		return models.UserStock{}, result.Error
+	}
+	var stock models.UserStock
+	if err := s.db.WithContext(ctx).
+		Where("user_id = ? AND id = ?", userID, id).
+		First(&stock).Error; err != nil {
+		return models.UserStock{}, err
+	}
+	return stock, nil
+}
+
+func normalizeAlias(alias string) (string, error) {
+	text := strings.TrimSpace(alias)
+	if utf8.RuneCountInString(text) > 32 {
+		return "", ErrAliasTooLong
+	}
+	return text, nil
 }
 
 // Remove 严格按 user_id + id 删除，防止跨租户操作。

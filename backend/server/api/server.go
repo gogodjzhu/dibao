@@ -79,6 +79,7 @@ func (s *Server) registerUser(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/settings", s.Auth.RequireUser(s.mutating(s.updateUserSettings)))
 	mux.HandleFunc("GET /api/stocks", s.Auth.RequireUser(s.listUserStocks))
 	mux.HandleFunc("POST /api/stocks", s.Auth.RequireUser(s.mutating(s.addUserStock)))
+	mux.HandleFunc("PATCH /api/stocks/{id}", s.Auth.RequireUser(s.mutating(s.updateUserStock)))
 	mux.HandleFunc("DELETE /api/stocks/{id}", s.Auth.RequireUser(s.mutating(s.deleteUserStock)))
 }
 

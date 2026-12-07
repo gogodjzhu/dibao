@@ -92,13 +92,15 @@ static void test_content_parse(void)
 static void test_stock_snapshot(void)
 {
     const char *json = "{\"refresh_seconds\":30,\"watch_count\":2,\"stocks\":["
-                       "{\"code\":\"sh000001\",\"name\":\"上证\",\"change_pct\":0.85},"
+                       "{\"code\":\"sh000001\",\"name\":\"上证\",\"alias\":\"大盘\",\"change_pct\":0.85},"
                        "{\"code\":\"usAAPL\",\"name\":\"苹果\",\"change_pct\":-1.23},"
                        "{\"name\":\"\",\"change_pct\":1.0}]}";
     stock_snapshot_t snapshot = {0};
     assert(stock_snapshot_parse(json, &snapshot));
     assert(snapshot.watch_count == 2 && snapshot.count == 2 && snapshot.refresh_seconds == 30);
     assert(snapshot.quotes[0].change_bp == 85 && snapshot.quotes[1].change_bp == -123);
+    assert(!strcmp(snapshot.quotes[0].alias, "大盘"));
+    assert(snapshot.quotes[1].alias[0] == '\0');
     assert(!strcmp(snapshot.quotes[1].code, "usAAPL"));
     assert(stock_snapshot_refresh_ms(&snapshot) == 30000);
 

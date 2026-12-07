@@ -27,8 +27,9 @@ static void build_banner(const content_item_t *item, const stock_snapshot_t *sna
     if (snapshot) {
         count = snapshot->count > STOCK_SNAPSHOT_MAX ? STOCK_SNAPSHOT_MAX : snapshot->count;
         for (uint8_t i = 0; i < count; i++) {
-            stocks[i].name      = snapshot->quotes[i].name;
-            stocks[i].change_bp = snapshot->quotes[i].change_bp;
+            const stock_quote_t *quote = &snapshot->quotes[i];
+            stocks[i].name      = quote->alias[0] ? quote->alias : quote->name;
+            stocks[i].change_bp = quote->change_bp;
         }
     }
 

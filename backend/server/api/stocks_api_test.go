@@ -39,7 +39,7 @@ func TestDeviceStocksIsTenantScoped(t *testing.T) {
 	s.Watchlist = watchlist.New(db, provider)
 	s.Stocks = stocks.New(provider, s.Watchlist, 30)
 
-	_ = db.Create(&models.UserStock{UserID: userA.ID, Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.UserStock{UserID: userA.ID, Code: "sh600519", Name: "贵州茅台", Alias: "茅台"}).Error
 	_ = db.Create(&models.UserStock{UserID: userB.ID, Code: "hk00700", Name: "腾讯控股"}).Error
 	s.Stocks.PutQuote(quote.Quote{Code: "sh600519", Name: "贵州茅台", ChangePct: 1.2})
 	s.Stocks.PutQuote(quote.Quote{Code: "hk00700", Name: "腾讯控股", ChangePct: -0.5})
@@ -61,6 +61,9 @@ func TestDeviceStocksIsTenantScoped(t *testing.T) {
 	rec, gotA := fetch("token-a")
 	if rec.Code != http.StatusOK || gotA.WatchCount != 1 || len(gotA.Stocks) != 1 || gotA.Stocks[0].Code != "sh600519" {
 		t.Fatalf("unexpected user A snapshot: status=%d payload=%+v", rec.Code, gotA)
+	}
+	if gotA.Stocks[0].Alias != "茅台" {
+		t.Fatalf("expected alias in device snapshot, got %+v", gotA.Stocks[0])
 	}
 	if gotA.RefreshSeconds != 30 {
 		t.Fatalf("expected refresh_seconds=30, got %d", gotA.RefreshSeconds)
@@ -149,6 +152,30 @@ func TestUserStockRoutesAreTenantScoped(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &listB)
 	if len(listB.Stocks) != 0 {
 		t.Fatalf("user B must not see user A stocks: %+v", listB)
+	}
+
+	// 用户 A 可以更新别名；用户 B 不能。
+	patchAlias := func(cookie *http.Cookie) *httptest.ResponseRecorder {
+		id := strconv.FormatUint(uint64(added.ID), 10)
+		req := httptest.NewRequest(http.MethodPatch, "/api/stocks/"+id, strings.NewReader(`{"alias":"茅台"}`))
+		req.SetPathValue("id", id)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		s.Auth.RequireUser(s.updateUserStock)(rec, req)
+		return rec
+	}
+	rec = patchAlias(cookieA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update own alias: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var updated userStockView
+	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
+	if updated.Alias != "茅台" {
+		t.Fatalf("unexpected alias response: %+v", updated)
+	}
+	if rec := patchAlias(cookieB); rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant alias update must be 404, got %d", rec.Code)
 	}
 
 	// 用户 B 不能删除用户 A 的关注项。

@@ -18,6 +18,7 @@ extern "C" {
 typedef struct {
     char    code[STOCK_CODE_MAX];
     char    name[STOCK_NAME_MAX];
+    char    alias[STOCK_NAME_MAX];
     int32_t change_bp;
 } stock_quote_t;
 

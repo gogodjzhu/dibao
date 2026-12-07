@@ -119,6 +119,7 @@ type UserStock struct {
 	UserID    uint      `gorm:"uniqueIndex:uk_user_stock_code,priority:1;index;not null" json:"-"`
 	Code      string    `gorm:"size:32;uniqueIndex:uk_user_stock_code,priority:2;index;not null" json:"code"`
 	Name      string    `gorm:"size:64;not null" json:"name"`
+	Alias     string    `gorm:"size:64;not null;default:''" json:"alias"`
 	CreatedAt time.Time `json:"created_at"`
 }
 

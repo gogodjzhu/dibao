@@ -77,6 +77,16 @@ export function StocksPage() {
     }
   }
 
+  async function updateAlias(id: number, alias: string) {
+    try {
+      await api.updateStockAlias(id, alias);
+      await load();
+      message.success('别名已保存');
+    } catch (err) {
+      message.error(err instanceof ApiError ? err.message : '保存别名失败');
+    }
+  }
+
   async function remove(id: number) {
     setDeleting(id);
     try {
@@ -105,7 +115,7 @@ export function StocksPage() {
         }
       />
 
-      <Card title="添加股票" extra={<Text type="secondary">最多 20 只</Text>}>
+      <Card title="添加股票">
         <Space.Compact style={{ width: '100%', maxWidth: 520 }}>
           <Select
             value={market}
@@ -138,7 +148,7 @@ export function StocksPage() {
           size="middle"
           loading={loading}
           dataSource={stocks}
-          pagination={false}
+          pagination={{ pageSize: 20, showSizeChanger: false, hideOnSinglePage: true }}
           locale={{ emptyText: <Empty description="还没有关注的股票" /> }}
           columns={[
             { title: '名称', dataIndex: 'name', ellipsis: true },
@@ -147,6 +157,26 @@ export function StocksPage() {
               dataIndex: 'code',
               width: 130,
               render: (value: string) => <Tag>{value}</Tag>,
+            },
+            {
+              title: '别名',
+              dataIndex: 'alias',
+              width: 180,
+              render: (_: unknown, row: StockItem) => (
+                <Text
+                  type={row.alias ? undefined : 'secondary'}
+                  editable={{
+                    onChange: (value) => {
+                      const next = value.trim();
+                      if (next !== row.alias) void updateAlias(row.id, next);
+                    },
+                    maxLength: 32,
+                    tooltip: '设置别名，设备优先显示',
+                  }}
+                >
+                  {row.alias || '点击设置'}
+                </Text>
+              ),
             },
             {
               title: '涨跌幅',

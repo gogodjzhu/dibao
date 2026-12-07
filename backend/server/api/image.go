@@ -11,8 +11,9 @@ import (
 )
 
 // imageHandler 提供两类 capability URL：
-//   /image/{image_key}.jpg       条目的处理后图片
-//   /image/cover/{cover_key}.jpg 订阅或个人封面
+//
+//	/image/{image_key}.jpg       条目的处理后图片
+//	/image/cover/{cover_key}.jpg 订阅或个人封面
 //
 // 随机 key 避免通过自增 ID 枚举其他租户的内容。
 func (s *Server) imageHandler() http.Handler {
@@ -126,4 +127,3 @@ func resolveImagePath(imageDir, rel string) (string, bool) {
 	}
 	return "", false
 }
-

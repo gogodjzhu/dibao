@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"dibao/backend/server/quote"
 	"dibao/backend/server/stocks"
 )
 
@@ -19,11 +18,11 @@ func (s *Server) deviceStocks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.Stocks == nil {
-		writeJSON(w, http.StatusOK, stocks.Snapshot{Stocks: []quote.Quote{}})
+		writeJSON(w, http.StatusOK, stocks.Snapshot{Stocks: []stocks.DeviceQuote{}})
 		return
 	}
 
-	snapshot, err := s.Stocks.SnapshotFor(r.Context(), *device.UserID)
+	snapshot, err := s.Stocks.SnapshotForDevice(r.Context(), *device.UserID, device.DeviceID, stocks.MaxDeviceStocks)
 	if err != nil {
 		internalError(w, err)
 		return
