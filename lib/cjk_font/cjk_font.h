@@ -38,6 +38,9 @@ bool cjk_font_available(void);
  */
 const lv_font_t *cjk_font_get(int size_px);
 
+/* 释放指定字号的字体对象。调用方必须确保没有 LVGL 对象仍引用该字体。 */
+void cjk_font_release(int size_px);
+
 #ifdef __cplusplus
 }
 #endif

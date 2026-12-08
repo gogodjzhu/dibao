@@ -149,6 +149,26 @@
         <div class="grow"><strong style="display:block;font-size:12px;font-weight:600" id="pairDeviceName">dibao 设备</strong><span class="muted" style="font-size:10px;font-family:var(--font-mono)" id="pairDeviceId">—</span></div>
         <span class="pill" id="deviceStatePill">读取中</span>
       </div>
+
+      <div class="card" id="focusCard">
+        <div class="focus-row">
+          <svg class="icon lg" style="color:var(--muted)" aria-hidden="true"><use href="#i-link"/></svg>
+          <div class="grow">
+            <strong style="display:block;font-size:12px;font-weight:600" id="focusState">未配对手机</strong>
+            <span class="muted" style="font-size:10px" id="focusHint">配对后设备会通过蓝牙判断你在不在附近</span>
+          </div>
+          <span class="pill" id="focusPill"><i></i>未配对</span>
+        </div>
+        <div class="focus-actions">
+          <button class="btn primary" id="focusEnroll" type="button">开始配对手机</button>
+          <button class="btn secondary" id="focusClear" type="button" hidden>清除配对</button>
+        </div>
+        <div class="muted" style="font-size:10px;line-height:1.5">
+          点击后打开 iPhone「设置 → 蓝牙」，选择 <b id="focusDeviceName">Dibao-XXXX</b> 完成配对。
+          如果 iPhone 仍保留旧配对记录，请先在蓝牙设置中「忽略此设备」再重试。
+          专注时长、离场判定等策略请在 dibao 用户管理页的「专注」中配置。
+        </div>
+      </div>
     </section>
 
     <section class="page" data-page="settings" hidden>

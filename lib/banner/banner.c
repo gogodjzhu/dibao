@@ -4,6 +4,7 @@
 #include "cjk_font.h"
 #include "lvgl.h"
 #include "text_utf8.h"
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_timer.h>
@@ -53,14 +54,14 @@ static void banner_write_row(int x, int y, const uint16_t *pixels, int width)
 #define BANNER_STOCK_DOWN    0xF800   /* 红跌 */
 #define BANNER_STOCK_FLAT    0xFFFF
 
-/* 每个字形位图都是独立堆分配（cache=0）。堆逼近预留线时停止新增字形：
- * 宁可标题少显示几个字，也不让 stbtt/LVGL 在低堆下分配失败触发断言重启。
- * 预留线覆盖后续 JPEG 解码（约 6KB）与管理请求等瞬时开销。 */
-#define BANNER_HEAP_RESERVE  12288
+/* 每个字形位图都是独立堆分配（cache=0）。字形表与背景缓存放 PSRAM，
+ * 只有位图分配走普通 malloc；用 PSRAM 余量做上限，避免把外部内存耗尽。
+ * 内部 RAM 只留给 WiFi/BLE/TLS/SPI 等不能进 PSRAM 的部分。 */
+#define BANNER_PSRAM_RESERVE  (64 * 1024)
 
 static bool banner_heap_ok(void)
 {
-    return (int)esp_get_free_heap_size() >= BANNER_HEAP_RESERVE;
+    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= BANNER_PSRAM_RESERVE;
 }
 
 /* 首行新鲜度圆点：半径 3px 实心圆盘，画在相对时间文本左侧 */
@@ -84,7 +85,7 @@ typedef struct {
     lv_draw_buf_t      *owned;   /* 默认字体转换为 A8 后的自有缓冲 */
 } banner_glyph_t;
 
-static banner_glyph_t  s_banner_glyphs[BANNER_MAX_GLYPHS];
+static banner_glyph_t *s_banner_glyphs;   /* PSRAM：约 29KB */
 static int             s_banner_glyph_count = 0;
 static int             s_banner_line_count  = 0;
 static bool            s_banner_active      = false;   /* 有标题时才绘制 banner */
@@ -98,7 +99,7 @@ static int             s_banner_y1     = 0;
 static int             s_banner_progress = 0;   /* 0..100，中间竖线进度 */
 
 /* banner 窗口背景像素（已叠加半透明底色），供滚动重绘复用 */
-static uint16_t        s_bg_buf[TFT_WIDTH * BANNER_MAX_H];
+static uint16_t       *s_bg_buf;          /* PSRAM：320x72x2 = 46KB */
 static bool            s_bg_valid      = false;
 
 /* 左侧标题滚动动画状态 */
@@ -159,6 +160,36 @@ static inline uint16_t blend565(uint16_t bg, uint8_t fr, uint8_t fg, uint8_t fb,
     if (nb < 0) nb = 0; else if (nb > 31) nb = 31;
 
     return (uint16_t)((nr << 11) | (ng << 5) | nb);
+}
+
+#define BANNER_BG_PIXELS (TFT_WIDTH * BANNER_MAX_H)
+
+/* 字形表与背景底图都是一次性大块内存，启动后常驻且只由 CPU 读写，
+ * 放 PSRAM 可以把约 75KB 内部 RAM 让给 WiFi/BLE/TLS。 */
+static bool banner_buffers_ready(void)
+{
+    if (s_bg_buf && s_banner_glyphs) return true;
+
+    if (!s_bg_buf) {
+        s_bg_buf = heap_caps_malloc(BANNER_BG_PIXELS * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    }
+    if (!s_banner_glyphs) {
+        s_banner_glyphs = heap_caps_malloc(BANNER_MAX_GLYPHS * sizeof(banner_glyph_t),
+                                           MALLOC_CAP_SPIRAM);
+    }
+    if (!s_bg_buf || !s_banner_glyphs) {
+        ESP_LOGE(TAG, "banner 缓冲分配失败（内部堆 %u，PSRAM %u）",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+        return false;
+    }
+
+    memset(s_bg_buf, 0, BANNER_BG_PIXELS * sizeof(uint16_t));
+    memset(s_banner_glyphs, 0, BANNER_MAX_GLYPHS * sizeof(banner_glyph_t));
+    ESP_LOGI(TAG, "banner 缓冲已放 PSRAM：%u 字节",
+             (unsigned)(BANNER_BG_PIXELS * sizeof(uint16_t)
+                        + BANNER_MAX_GLYPHS * sizeof(banner_glyph_t)));
+    return true;
 }
 
 void banner_release(void)
@@ -440,6 +471,7 @@ void banner_prepare(const banner_content_t *content)
     if (stock_count < 0) stock_count = 0;
     if (stock_count > BANNER_STOCK_MAX) stock_count = BANNER_STOCK_MAX;
     if (time[0] == '\0' && title[0] == '\0' && stock_count == 0) return;
+    if (!banner_buffers_ready()) return;
 
     const lv_font_t *font = cjk_font_get(BANNER_FONT_PX);
     if (font == NULL) font = LV_FONT_DEFAULT;
@@ -635,11 +667,12 @@ void banner_prepare(const banner_content_t *content)
     s_scrolling         = false;
 
     /* 预填黑色，避免图片未覆盖区域出现脏数据 */
-    memset(s_bg_buf, 0, sizeof(s_bg_buf));
+    memset(s_bg_buf, 0, BANNER_BG_PIXELS * sizeof(uint16_t));
 
-    ESP_LOGI(TAG, "标题浮层排版：%d 字形，%d 行，行情 %d 个，窗口 y=%d..%d（行高 %d）",
+    ESP_LOGI(TAG, "标题浮层排版：%d 字形，%d 行，行情 %d 个，窗口 y=%d..%d（行高 %d），内部堆 %u",
              s_banner_glyph_count, s_banner_line_count, stock_count,
-             s_banner_y0, s_banner_y1, s_banner_line_h);
+             s_banner_y0, s_banner_y1, s_banner_line_h,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
 /* 首行新鲜度圆点；定义在下方，供 banner_draw_glyphs 调用 */

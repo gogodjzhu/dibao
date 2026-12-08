@@ -1,6 +1,7 @@
 package image
 
 import (
+	"errors"
 	"log"
 	"net/http"
 	"os"
@@ -29,15 +30,22 @@ func New(imageDir string) *Handler {
 // ServeHTTP 返回条目的图片。条目自身没有图片（或文件已丢失）时，
 // 依次回退到订阅源自定义封面、按订阅源名称生成的封面，保证永远有图可显示。
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	id, err := parseImageID(r.URL.Path)
+	ref, err := parseImageRef(r.URL.Path)
 	if err != nil {
-		http.Error(w, "Invalid item ID", http.StatusBadRequest)
+		http.Error(w, "Invalid image reference", http.StatusBadRequest)
 		return
 	}
 
 	db := database.GetDB()
 	var item models.Item
-	if err := db.Select("id", "source_id", "image_path").First(&item, id).Error; err != nil {
+	var queryErr error
+	if ref.id != 0 {
+		queryErr = db.Select("id", "source_id", "image_path").First(&item, ref.id).Error
+	} else {
+		queryErr = db.Select("id", "source_id", "image_path").
+			Where("image_key = ?", ref.key).First(&item).Error
+	}
+	if queryErr != nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -86,8 +94,57 @@ func (h *FeedHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.serveFile(w, r, path, coverMaxAge)
 }
 
-func (h *Handler) feedCover(feedID uint) (string, bool) {
-	var feed models.Feed
+// CoverKeyHandler 解析 /image/cover/<cover_key>.jpg。
+// 订阅自定义封面优先，其次源封面，最后按源名称生成兜底封面。
+type CoverKeyHandler struct {
+	*Handler
+}
+
+func NewCover(imageDir string) *CoverKeyHandler {
+	return &CoverKeyHandler{Handler: New(imageDir)}
+}
+
+func (h *CoverKeyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key, err := parseCoverKey(r.URL.Path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	db := database.GetDB()
+	var sub models.Subscription
+	if err := db.Select("id", "source_id", "cover_image_path").
+		Where("cover_key = ?", key).First(&sub).Error; err == nil {
+		if path, ok := h.resolve(sub.CoverImagePath); ok {
+			h.serveFile(w, r, path, coverMaxAge)
+			return
+		}
+		var source models.Source
+		if err := db.Select("id", "name", "cover_image_path").First(&source, sub.SourceID).Error; err == nil {
+			if path, ok := h.coverPath(&source); ok {
+				h.serveFile(w, r, path, coverMaxAge)
+				return
+			}
+		}
+	}
+
+	var source models.Source
+	if err := db.Select("id", "name", "cover_image_path").
+		Where("cover_key = ?", key).First(&source).Error; err == nil {
+		if path, ok := h.coverPath(&source); ok {
+			h.serveFile(w, r, path, coverMaxAge)
+			return
+		}
+	}
+
+	if path, ok := h.generatedCover("RSS"); ok {
+		h.serveFile(w, r, path, coverMaxAge)
+		return
+	}
+	http.NotFound(w, r)
+}
+
+func (h *Handler) feedCover(feedID uint) (string, bool) {	var feed models.Feed
 	if err := database.GetDB().Select("id", "name", "cover_image_path").First(&feed, feedID).Error; err != nil {
 		// 数据不一致时仍给一张通用封面，不让设备缺图
 		return h.generatedCover("RSS")
@@ -119,7 +176,46 @@ func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, path string,
 
 func Mount(mux *http.ServeMux, imageDir string) {
 	mux.Handle("/image/feed/", NewFeed(imageDir))
+	mux.Handle("/image/cover/", NewCover(imageDir))
 	mux.Handle("/image/", New(imageDir))
+}
+
+type imageRef struct {
+	id  uint64
+	key string
+}
+
+var errInvalidImageRef = errors.New("invalid image reference")
+
+// parseImageRef 兼容 /image/123.jpg（历史数字 ID）和
+// /image/<32 位十六进制 image_key>.jpg（capability URL）。
+func parseImageRef(urlPath string) (imageRef, error) {
+	raw := strings.TrimSuffix(filepath.Base(urlPath), filepath.Ext(urlPath))
+	if id, err := strconv.ParseUint(raw, 10, 64); err == nil {
+		return imageRef{id: id}, nil
+	}
+	key, err := normalizeCapabilityKey(raw)
+	if err != nil {
+		return imageRef{}, err
+	}
+	return imageRef{key: key}, nil
+}
+
+func parseCoverKey(urlPath string) (string, error) {
+	raw := strings.TrimSuffix(filepath.Base(urlPath), filepath.Ext(urlPath))
+	return normalizeCapabilityKey(raw)
+}
+
+func normalizeCapabilityKey(raw string) (string, error) {
+	if len(raw) < 8 || len(raw) > 64 {
+		return "", errInvalidImageRef
+	}
+	for _, c := range raw {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return "", errInvalidImageRef
+		}
+	}
+	return strings.ToLower(raw), nil
 }
 
 // parseImageID 从 /image/123.jpg 或 /image/feed/12.jpg 中取出数字 ID。

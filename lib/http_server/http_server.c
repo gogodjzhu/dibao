@@ -2,8 +2,11 @@
 #include "app_config.h"
 #include "app_controller.h"
 #include "backend_client.h"
+#include "ble_presence.h"
 #include "button_input.h"
 #include "network_worker.h"
+#include "pomodoro.h"
+#include "pomodoro_store.h"
 #include "wifi_manager.h"
 
 #include <cJSON.h>
@@ -111,6 +114,30 @@ static cJSON *pairing_json(const app_pairing_snapshot_t *pairing)
     cJSON_AddStringToObject(root, "device_name", pairing->device_name);
     cJSON_AddStringToObject(root, "server_url", pairing->server_url);
     cJSON_AddStringToObject(root, "message", pairing->message);
+    return root;
+}
+
+static cJSON *pomodoro_status_json(void)
+{
+    ble_presence_snapshot_t ble;
+    ble_presence_get_snapshot(&ble);
+    pomodoro_config_t config;
+    pomodoro_store_get_config(&config);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) return NULL;
+    cJSON_AddBoolToObject(root, "initialized", ble.initialized);
+    cJSON_AddBoolToObject(root, "enrolled", ble.enrolled);
+    cJSON_AddStringToObject(root, "fingerprint", ble.fingerprint);
+    cJSON_AddStringToObject(root, "device_name", ble.device_name);
+    cJSON_AddBoolToObject(root, "advertising", ble.advertising);
+    cJSON_AddNumberToObject(root, "enroll_remaining_ms", ble.enroll_remaining_ms);
+    cJSON_AddBoolToObject(root, "scanning", ble.scanning);
+    cJSON_AddBoolToObject(root, "present", ble.present);
+    cJSON_AddNumberToObject(root, "rssi", ble.rssi);
+    cJSON_AddNumberToObject(root, "resolved_count", ble.resolved_count);
+    cJSON_AddBoolToObject(root, "enabled", config.enabled);
+    cJSON_AddNumberToObject(root, "pending_sessions", pomodoro_store_pending());
     return root;
 }
 
@@ -252,6 +279,35 @@ static esp_err_t pairing_refresh_handler(httpd_req_t *req)
     return send_json(req, reply);
 }
 
+static esp_err_t pomodoro_status_handler(httpd_req_t *req)
+{
+    return send_json(req, pomodoro_status_json());
+}
+
+static esp_err_t pomodoro_enroll_handler(httpd_req_t *req)
+{
+    app_pairing_snapshot_t pairing;
+    app_controller_get_pairing(&pairing);
+    cJSON *reply = cJSON_CreateObject();
+    if (pairing.state != APP_LINK_BOUND) {
+        cJSON_AddBoolToObject(reply, "ok", false);
+        cJSON_AddStringToObject(reply, "error", "请先完成设备绑定");
+        return send_json(req, reply);
+    }
+    app_controller_request_ble_enroll();
+    cJSON_AddBoolToObject(reply, "ok", true);
+    return send_json(req, reply);
+}
+
+static esp_err_t pomodoro_clear_handler(httpd_req_t *req)
+{
+    esp_err_t err = ble_presence_clear_irk();
+    cJSON *reply = cJSON_CreateObject();
+    cJSON_AddBoolToObject(reply, "ok", err == ESP_OK);
+    if (err != ESP_OK) cJSON_AddStringToObject(reply, "error", esp_err_to_name(err));
+    return send_json(req, reply);
+}
+
 static esp_err_t reconnect_handler(httpd_req_t *req)
 {
     esp_err_t err = serve_file(req, "reconnect.html");
@@ -268,6 +324,9 @@ static esp_err_t reset_handler(httpd_req_t *req)
 {
     esp_err_t err = app_config_reset_all();
     if (err != ESP_OK) ESP_LOGW(TAG, "清除配置失败: %s", esp_err_to_name(err));
+    /* 出厂设置同时清除手机 IRK、番茄策略与待上传会话。 */
+    ble_presence_clear_irk();
+    pomodoro_store_reset();
     esp_err_t served = serve_file(req, "success.html");
     if (served == ESP_OK) app_controller_request_restart(1800);
     return served;
@@ -309,6 +368,11 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "heap", esp_get_free_heap_size());
     cJSON_AddNumberToObject(root, "min_heap", esp_get_minimum_free_heap_size());
     cJSON_AddNumberToObject(root, "largest_free_block", heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    /* 总堆包含 PSRAM，排障时必须单独看内部 RAM */
+    cJSON_AddNumberToObject(root, "heap_internal", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(root, "heap_internal_largest",
+                            heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(root, "heap_psram", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
     cJSON_AddNumberToObject(root, "uptime", esp_timer_get_time() / 1000000);
     cJSON_AddNumberToObject(root, "view", app.view);
     cJSON_AddBoolToObject(root, "network_busy", app.network_busy);
@@ -323,6 +387,8 @@ static esp_err_t status_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "ui_stack_free", app.ui_stack_free);
     cJSON_AddNumberToObject(root, "network_stack_free", network_worker_stack_free());
     cJSON_AddItemToObject(root, "pairing", pairing_json(&pairing));
+    cJSON *pomodoro = pomodoro_status_json();
+    if (pomodoro) cJSON_AddItemToObject(root, "pomodoro", pomodoro);
     return send_json(req, root);
 }
 
@@ -341,6 +407,9 @@ static httpd_uri_t s_routes[] = {
     {.uri = "/api/server/test", .method = HTTP_POST, .handler = server_test_handler},
     {.uri = "/api/pairing", .method = HTTP_GET, .handler = pairing_handler},
     {.uri = "/api/pairing/refresh", .method = HTTP_POST, .handler = pairing_refresh_handler},
+    {.uri = "/api/pomodoro/status", .method = HTTP_GET, .handler = pomodoro_status_handler},
+    {.uri = "/api/pomodoro/enroll", .method = HTTP_POST, .handler = pomodoro_enroll_handler},
+    {.uri = "/api/pomodoro/clear", .method = HTTP_POST, .handler = pomodoro_clear_handler},
     {.uri = "/api/reconnect", .method = HTTP_POST, .handler = reconnect_handler},
     {.uri = "/reconnect", .method = HTTP_GET, .handler = reconnect_handler},
     {.uri = "/api/reset", .method = HTTP_POST, .handler = reset_handler},
@@ -356,19 +425,32 @@ httpd_handle_t http_server_start(void)
             .base_path = "/www", .partition_label = "storage",
             .max_files = 8, .format_if_mount_failed = false,
         };
-        if (esp_vfs_spiffs_register(&conf) != ESP_OK) return NULL;
+        esp_err_t mount_err = esp_vfs_spiffs_register(&conf);
+        if (mount_err != ESP_OK) {
+            ESP_LOGE(TAG, "SPIFFS 挂载失败: %s", esp_err_to_name(mount_err));
+            return NULL;
+        }
         s_mounted = true;
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.uri_match_fn = httpd_uri_match_wildcard;
     config.stack_size = 10240;
+    /* 浏览器会为页面/静态资源/轮询开多条 keep-alive，和网络任务的 TLS 共用
+     * lwIP socket 池；限制连接数并启用 LRU 回收，避免把全局 socket 用光。 */
+    config.max_open_sockets = 4;
+    config.lru_purge_enable = true;
     config.max_uri_handlers = sizeof(s_routes) / sizeof(s_routes[0]) + 2;
-    if (httpd_start(&s_server, &config) != ESP_OK) {
+    esp_err_t httpd_err = httpd_start(&s_server, &config);
+    if (httpd_err != ESP_OK) {
+        ESP_LOGE(TAG, "httpd_start 失败: %s（handlers=%d）",
+                 esp_err_to_name(httpd_err), config.max_uri_handlers);
         s_server = NULL;
         return NULL;
     }
     for (size_t i = 0; i < sizeof(s_routes) / sizeof(s_routes[0]); i++) {
-        if (httpd_register_uri_handler(s_server, &s_routes[i]) != ESP_OK) {
+        esp_err_t reg_err = httpd_register_uri_handler(s_server, &s_routes[i]);
+        if (reg_err != ESP_OK) {
+            ESP_LOGE(TAG, "注册路由失败 %s: %s", s_routes[i].uri, esp_err_to_name(reg_err));
             httpd_stop(s_server);
             s_server = NULL;
             return NULL;

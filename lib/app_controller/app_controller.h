@@ -50,6 +50,8 @@ void app_controller_get_snapshot(app_snapshot_t *out);
 void app_controller_get_pairing(app_pairing_snapshot_t *out);
 /* 请求刷新配对码；实际网络请求由网络任务执行。 */
 bool app_controller_refresh_pairing(void);
+/* 请求在应用任务中惰性初始化 BLE 并打开配对窗口。 */
+void app_controller_request_ble_enroll(void);
 void app_controller_request_restart(unsigned delay_ms);
 
 #ifdef __cplusplus

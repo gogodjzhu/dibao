@@ -1,5 +1,6 @@
 #include "jpeg_decoder.h"
 #include <rom/tjpgd.h>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <stdlib.h>
@@ -53,9 +54,18 @@ esp_err_t jpeg_decoder_render(const uint8_t *data, size_t size, int width, int h
                               jpeg_row_fn callback, void *context)
 {
     if (!data || !size || width <= 0 || height <= 0 || !callback) return ESP_ERR_INVALID_ARG;
-    void *pool = malloc(5120);
-    uint16_t *row = malloc((size_t)width * sizeof(uint16_t));
-    if (!pool || !row) { free(pool); free(row); return ESP_ERR_NO_MEM; }
+    /* BLE + WiFi 之后内部 RAM 很紧；TinyJPEG 的 5KB 工作池放 PSRAM。
+     * 行缓冲用静态内部数组，既是 SPI DMA 可直接读的区域，也避免运行时分配失败。 */
+    static uint16_t s_row[320];
+    const bool dynamic_row = width > (int)(sizeof(s_row) / sizeof(s_row[0]));
+    void *pool = heap_caps_malloc(5120, MALLOC_CAP_SPIRAM);
+    if (!pool) pool = malloc(5120);
+    uint16_t *row = dynamic_row ? malloc((size_t)width * sizeof(uint16_t)) : s_row;
+    if (!pool || !row) {
+        free(pool);
+        if (dynamic_row) free(row);
+        return ESP_ERR_NO_MEM;
+    }
     decode_context_t ctx = {.data = data, .size = size, .output = callback, .context = context,
         .row = row, .width = width, .height = height, .last_yield = xTaskGetTickCount()};
     JDEC decoder;
@@ -66,7 +76,7 @@ esp_err_t jpeg_decoder_render(const uint8_t *data, size_t size, int width, int h
         result = jd_decomp(&decoder, output, 0);
         err = ctx.error != ESP_OK ? ctx.error : result == JDR_OK ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
     }
-    free(row);
+    if (dynamic_row) free(row);
     free(pool);
     return err;
 }

@@ -9,7 +9,7 @@
 
 ## 固件
 
-**工具链：** PlatformIO Core 6.2.0，`espressif32 @ 6.13.0`，`framework = espidf`（ESP-IDF 5.5.3），板型 `esp32-s3-devkitc-1`，LVGL 9.6.0。唯一环境 `esp32s3`，4MB flash，无 PSRAM。
+**工具链：** PlatformIO Core 6.2.0，`espressif32 @ 6.13.0`，`framework = espidf`（ESP-IDF 5.5.3），板型 `esp32-s3-devkitc-1`，LVGL 9.6.0。唯一环境 `esp32s3`，4MB flash + 2MB PSRAM（已启用；实机为带 in-package PSRAM 的 S3 模组）。
 
 ```sh
 pio run
@@ -22,11 +22,15 @@ python3 tools/check_firmware.py
 - 分区表唯一基准 `partitions_s3.csv`；NVS 在 `0x9000`，改固件版本不会清空用户凭证。
 - 字体运行期由 `lib/cjk_font` mmap 到 LVGL Tiny TTF；QR 依赖 `LV_USE_QRCODE=1` 与 `LV_USE_CANVAS=1`。
 - `lib/app_config` 只使用 schema 2（`config_v2`），不迁移旧项目键。配置变更序号 `app_config_generation()` 用于控制器重新注册。
+- BLE 使用 NimBLE + 软件共存，`sdkconfig.defaults` 打开 `CONFIG_BT_*` 与 `CONFIG_ESP_COEX_SW_COEXIST_ENABLE`；`sdkconfig.esp32s3` 仍是构建生成文件。
+- PSRAM 已在 `sdkconfig.defaults` 打开（quad/40MHz）；`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` 让 TLS 使用 PSRAM，避免 BLE/WiFi 占满内部 RAM 后 `mbedtls_ssl_setup` 返回 `-0x7F00`。
 - 运行所有权：`app_controller` 独占 LVGL/字体/解码/屏幕；`network_worker` 唯一网络任务，只通过结果队列移交数据；`http_server` 只读写配置与快照。
 - 配网门户是 `data/www/` 下的单页应用：`/`、`/wifi`、`/settings`、`/pair`、`/status` 共用 `index.html`，底部 Tab 切换；`/server` 为设置页兼容别名。
 - 设备注册/配对：`POST /v1/device/register` → token + 6 位配对码；`GET /v1/device/pairing` 轮询；用户在网页输入配对码后设备收到 `bound`。
 - 设备 API 全部使用 `Authorization: Bearer <device_token>`；图片下载不携带令牌。
 - 行情由独立 `stock_snapshot` 组件维护：绑定后按 `GET /v1/device/stocks` 的节奏刷新本地缓存，新数据在下一张内容渲染时交给 banner；行情失败不参与内容连续失败重启计数。
+- 番茄专注由独立 `ble_presence` + `pomodoro` 组件维护：BLE 一次性配对获取 iPhone IRK，运行期只做被动扫描解析 RPA；IRK 仅存设备 NVS，日志与接口只暴露指纹。在场即工作、离场超时即休息，会话本地缓存后幂等上报。
+- BLE 配对用 legacy Just Works；`sm_our_key_dist` 只声明 ENC，`sm_their_key_dist` 为 ENC|ID。关闭 host privacy（`CONFIG_BT_NIMBLE_HS_PVCY=n`）时绝不能声明分发本机 ID/IRK：NimBLE 不会真的发送 Identity Information，手机会一直等本机 IRK，双方在 key exchange 阶段互等约 30 秒后断开。
 - `src/CMakeLists.txt` 显式注册 `main.cpp`、`app_controller`、`http_server`；`lib/*/CMakeLists.txt` 注册组件。关闭 PlatformIO LDF，新增库必须注册组件。
 - `sdkconfig.esp32s3` 是生成文件，禁止手改；`sdkconfig.defaults` 是基准。
 - `platformio.ini` 的 `build_unflags = -fuse-cxa-atexit` 是 ESP-IDF C++ ABI 必需配置，禁止删除。
@@ -49,6 +53,7 @@ go test -race ./...
 - 新用户必须由管理员创建的邀请码注册；`app_settings.invite_required` / `registration_open` 可管理端调整。
 - `next` 只从用户启用订阅且源启用的条目中选择；兴趣过滤开启时只放行当前策略有效且达到阈值的评分；无内容返回 204 + `Retry-After: 30`。
 - 行情关注列表按用户存 `user_stocks`；`stocks.refresh_seconds` 只控制全局刷新，server 把全站关注代号去重后统一拉取，设备通过 `GET /v1/device/stocks` 独立刷新本地缓存；`next` 不再携带行情。
+- 番茄专注按设备存 `device_pomodoro_settings` / `device_pomodoro_states` / `pomodoro_sessions`；设备接口 `GET /v1/device/pomodoro`、`POST /v1/device/pomodoro/state`、`POST /v1/device/pomodoro/sessions`；用户端在「专注」页配置策略、查看配对状态与统计。IRK 不进入后端。
 - 条目 ID 稳定；评分接口按设备+条目覆盖写，不推进设备当前条目。
 - 图片使用随机 `image_key`/`cover_key` capability URL；NFC 使用随机 `nfc_slug`。
 - 代理协议 v3：公共信封 + `payload`；任务类型 `fetch` / `preview` / `translate`；proxy 在 `hello` 声明 capabilities。

@@ -71,6 +71,69 @@ export interface Device {
   current_title: string;
 }
 
+export interface PomodoroSettings {
+  enabled: boolean;
+  focus_minutes: number;
+  break_minutes: number;
+  away_timeout_seconds: number;
+  rssi_threshold: number;
+  min_focus_minutes: number;
+  report_sessions: boolean;
+}
+
+export interface PomodoroPairing {
+  enrolled: boolean;
+  fingerprint: string;
+  enrolled_at?: string | null;
+  enroll_requested: boolean;
+  enroll_expires_at?: string | null;
+  clear_requested: boolean;
+}
+
+export interface PomodoroState {
+  present: boolean;
+  state: string;
+  since?: string | null;
+  last_seen_at?: string | null;
+  rssi: number;
+  updated_at?: string;
+}
+
+export interface PomodoroTodayStats {
+  work_seconds: number;
+  rest_seconds: number;
+  pomodoros: number;
+  breaks: number;
+}
+
+export interface PomodoroDayStats extends PomodoroTodayStats {
+  date: string;
+}
+
+export interface PomodoroSession {
+  session_id: string;
+  kind: 'work' | 'rest';
+  started_at: string;
+  ended_at: string;
+  duration_seconds: number;
+  pomodoros: number;
+  completed: boolean;
+  source: string;
+}
+
+export interface PomodoroStats {
+  today: PomodoroTodayStats;
+  week: PomodoroDayStats[];
+  recent: PomodoroSession[];
+}
+
+export interface PomodoroOverview {
+  settings: PomodoroSettings;
+  pairing: PomodoroPairing;
+  state: PomodoroState;
+  stats: PomodoroStats;
+}
+
 export interface Counts {
   subscriptions: number;
   devices: number;

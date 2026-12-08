@@ -3,6 +3,7 @@ import {
   ApiOutlined,
   DashboardOutlined,
   DesktopOutlined,
+  FieldTimeOutlined,
   LineChartOutlined,
   LogoutOutlined,
   MoonOutlined,
@@ -27,6 +28,7 @@ import { InterestPage } from './pages/InterestPage';
 import { StocksPage } from './pages/StocksPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { PairPage } from './pages/PairPage';
+import { FocusPage } from './pages/FocusPage';
 
 const { Text } = Typography;
 
@@ -34,6 +36,7 @@ const NAV = [
   { key: '/', label: '概览', icon: <DashboardOutlined /> },
   { key: '/feeds', label: '订阅', icon: <ReadOutlined /> },
   { key: '/devices', label: '设备', icon: <WifiOutlined /> },
+  { key: '/focus', label: '专注', icon: <FieldTimeOutlined /> },
   { key: '/interest', label: '兴趣', icon: <ThunderboltOutlined /> },
   { key: '/stocks', label: '行情', icon: <LineChartOutlined /> },
   { key: '/settings', label: '设置', icon: <SettingOutlined /> },
@@ -106,6 +109,7 @@ function Shell({ mode, onModeChange }: ShellProps) {
           <Route path="/" element={<OverviewPage />} />
           <Route path="/feeds" element={<FeedsPage />} />
           <Route path="/devices" element={<DevicesPage />} />
+          <Route path="/focus" element={<FocusPage />} />
           <Route path="/interest" element={<InterestPage />} />
           <Route path="/stocks" element={<StocksPage />} />
           <Route path="/settings" element={<SettingsPage />} />

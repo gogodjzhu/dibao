@@ -7,6 +7,9 @@ import type {
   InterestStatus,
   InterestView,
   Overview,
+  PomodoroOverview,
+  PomodoroPairing,
+  PomodoroSettings,
   StockItem,
   User,
   UserSettings,
@@ -97,6 +100,12 @@ export const api = {
   claimDevice: (code: string, name: string) => json<Device>('/api/devices/claim', 'POST', { code, name }),
   updateDevice: (id: number, name: string) => json<Device>(`/api/devices/${id}`, 'PATCH', { name }),
   unbindDevice: (id: number) => request<{ ok: boolean }>(`/api/devices/${id}/unbind`, { method: 'POST' }),
+
+  devicePomodoro: (id: number) => request<PomodoroOverview>(`/api/devices/${id}/pomodoro`),
+  updateDevicePomodoro: (id: number, patch: Partial<PomodoroSettings>) =>
+    json<PomodoroOverview>(`/api/devices/${id}/pomodoro`, 'PUT', patch),
+  clearPomodoroPairing: (id: number) =>
+    request<PomodoroPairing>(`/api/devices/${id}/pomodoro/pairing`, { method: 'DELETE' }),
 
   interest: () => request<InterestView>('/api/interest'),
   updateInterest: (patch: { preferences?: string; threshold?: number; rescore?: boolean }) =>

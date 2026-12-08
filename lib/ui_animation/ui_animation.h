@@ -32,6 +32,8 @@ typedef struct {
     const char *message;
 } ui_pairing_info_t;
 void ui_animation_show_pairing(const ui_pairing_info_t *info);
+/* 配对完成后释放 30px 配对码字体；调用前必须已切换到其他界面。 */
+void ui_animation_release_pairing_fonts(void);
 
 void ui_animation_prepare_image_mode(void);
 /* 底部 2px 被评分/提交条覆盖后必须失效，下一次进度更新才会恢复 */
@@ -40,6 +42,8 @@ void ui_animation_invalidate_bottom_bar(void);
 void ui_animation_update_progress(int percent);
 void ui_animation_show_rating_bar(int rating);
 void ui_animation_show_submit_bar(bool success);
+/* 内容页右上角番茄角标；text 为空时隐藏。active 为 true 时绿色。 */
+void ui_animation_show_focus_badge(const char *text, bool active);
 #ifdef __cplusplus
 }
 #endif

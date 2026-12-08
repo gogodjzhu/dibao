@@ -14,8 +14,9 @@ add_library(models STATIC
     "${ROOT}/lib/content/content_item.c"
     "${ROOT}/lib/stock_snapshot/stock_snapshot.c"
     "${ROOT}/lib/text_utf8/text_utf8.c"
-    "${ROOT}/lib/app_controller/app_state.c")
-target_include_directories(models PUBLIC "${ROOT}/lib/app_config" "${ROOT}/lib/content" "${ROOT}/lib/stock_snapshot" "${ROOT}/lib/text_utf8" "${ROOT}/lib/app_controller" "${ROOT}/lib/ui_limits")
+    "${ROOT}/lib/app_controller/app_state.c"
+    "${ROOT}/lib/pomodoro/pomodoro.c")
+target_include_directories(models PUBLIC "${ROOT}/lib/app_config" "${ROOT}/lib/content" "${ROOT}/lib/stock_snapshot" "${ROOT}/lib/text_utf8" "${ROOT}/lib/app_controller" "${ROOT}/lib/pomodoro" "${ROOT}/lib/ui_limits")
 target_link_libraries(models PUBLIC cjson m)
 target_compile_options(models PRIVATE -Wall -Wextra -Werror)
 if(ENABLE_SANITIZERS)
@@ -28,6 +29,10 @@ add_executable(test_models test_models.c)
 target_link_libraries(test_models PRIVATE models)
 target_compile_options(test_models PRIVATE -Wall -Wextra -Werror)
 add_test(NAME models COMMAND test_models)
+add_executable(test_pomodoro test_pomodoro.c)
+target_link_libraries(test_pomodoro PRIVATE models)
+target_compile_options(test_pomodoro PRIVATE -Wall -Wextra -Werror)
+add_test(NAME pomodoro COMMAND test_pomodoro)
 add_executable(test_transport test_transport.c
     "${ROOT}/lib/http_transport/http_transport.c"
     "${ROOT}/lib/backend_client/backend_client.c")

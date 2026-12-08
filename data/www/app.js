@@ -6,6 +6,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let status = null;
 let pairing = null;
+let pomodoroStatus = null;
 let activeTab = 'status';
 let networksLoaded = false;
 let toastTimer = null;
@@ -111,7 +112,55 @@ function applyStatus(s) {
   setPill($('currentPill'), s.wifi_status === 2 ? '已连接' : '未连接', s.wifi_status === 2 ? 'ok' : '');
   if (!settingsDirty && document.activeElement !== $('serverInput')) $('serverInput').value = s.api_base_url || '';
   if (!settingsDirty) fillSettings(s);
+  if (s.pomodoro) {
+    pomodoroStatus = s.pomodoro;
+    renderPomodoro();
+  }
   renderPairing();
+}
+
+function renderPomodoro() {
+  const p = pomodoroStatus || {};
+  const enrolled = Boolean(p.enrolled);
+  const advertising = Boolean(p.advertising);
+  const remaining = Math.max(0, Math.round((p.enroll_remaining_ms || 0) / 1000));
+  const name = p.device_name || 'Dibao-XXXX';
+  setText('focusDeviceName', name);
+
+  const stateNode = $('focusState');
+  const hintNode = $('focusHint');
+  const pill = $('focusPill');
+  const enroll = $('focusEnroll');
+  const clear = $('focusClear');
+  if (!stateNode) return;
+
+  if (advertising) {
+    stateNode.textContent = '等待 iPhone 配对';
+    hintNode.textContent = remaining > 0
+      ? '剩余 ' + remaining + ' 秒，在 iPhone「设置 → 蓝牙」中选择 ' + name
+      : '配对窗口即将结束';
+    setPill(pill, '配对中', 'warn');
+    enroll.textContent = '等待配对…';
+    enroll.disabled = true;
+  } else if (enrolled) {
+    stateNode.textContent = p.present ? '已检测到手机' : '已配对手机';
+    hintNode.textContent = p.fingerprint ? 'IRK 指纹 ' + p.fingerprint : '手机密钥只保存在设备本地';
+    setPill(pill, p.present ? '在场' : '已配对', 'ok');
+    enroll.textContent = '重新配对';
+    enroll.disabled = false;
+  } else {
+    stateNode.textContent = '未配对手机';
+    hintNode.textContent = p.enabled === false
+      ? '功能未启用：请先在 dibao 用户管理页的「专注」中开启'
+      : '配对后设备会通过蓝牙判断你在不在附近';
+    setPill(pill, '未配对', '');
+    enroll.textContent = '开始配对手机';
+    enroll.disabled = p.initialized === false;
+  }
+  clear.hidden = !enrolled || advertising;
+  if (p.pending_sessions > 0) {
+    hintNode.textContent += ' · 待上传 ' + p.pending_sessions + ' 条会话';
+  }
 }
 
 function renderPairing() {
@@ -477,6 +526,32 @@ $('openBind').addEventListener('click', (event) => {
   if (!pairing || pairing.state !== 'pairing') {
     event.preventDefault();
     toast('设备还没有配对码');
+  }
+});
+
+$('focusEnroll').addEventListener('click', async () => {
+  const button = $('focusEnroll');
+  button.disabled = true;
+  try {
+    const reply = await api('/api/pomodoro/enroll', { method: 'POST', body: '{}' });
+    if (reply && reply.ok === false) throw new Error(reply.error || '打开配对失败');
+    toast('已打开配对窗口，请在 iPhone 蓝牙设置中选择设备');
+    setTimeout(refresh, 400);
+  } catch (e) {
+    toast(e.message || '打开配对失败');
+    button.disabled = false;
+  }
+});
+
+$('focusClear').addEventListener('click', async () => {
+  if (!window.confirm('清除手机配对？需要重新配对才能继续探测。')) return;
+  try {
+    const reply = await api('/api/pomodoro/clear', { method: 'POST', body: '{}' });
+    if (reply && reply.ok === false) throw new Error(reply.error || '清除失败');
+    toast('已清除手机配对');
+    setTimeout(refresh, 400);
+  } catch (e) {
+    toast(e.message || '清除失败');
   }
 });
 

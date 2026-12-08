@@ -2,6 +2,7 @@
 #include "app_config.h"
 #include "sdkconfig.h"
 #include <esp_event.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_mac.h>
 #include <esp_netif.h>
@@ -106,6 +107,7 @@ static void handler(void *arg, esp_event_base_t base, int32_t id, void *data)
         begin_attempt();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *event = data;
+        ESP_LOGW(TAG, "STA 断开 reason=%d", event->reason);
         portENTER_CRITICAL(&s_lock);
         s_info.disconnect_reason = event->reason;
         portEXIT_CRITICAL(&s_lock);
@@ -128,7 +130,8 @@ static void handler(void *arg, esp_event_base_t base, int32_t id, void *data)
         s_attempting = false;
         s_backoff = 0;
         s_rescue_at = 0;
-        ESP_LOGI(TAG, "已获得 IP: %s", ip);
+        ESP_LOGI(TAG, "已获得 IP: %s，内部堆 %u", ip,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     } else if (base == WIFI_MANAGER_EVENT) {
         if (id == CMD_START && !s_started) {
             s_started = true;
@@ -177,6 +180,7 @@ static void handler(void *arg, esp_event_base_t base, int32_t id, void *data)
             wifi_manager_get_snapshot(&snapshot);
             if (snapshot.status == WIFI_STATUS_CONNECTED) return;
             if (!s_rescue_ap && s_rescue_at && now >= s_rescue_at) {
+                ESP_LOGW(TAG, "STA 未恢复，启动配网热点");
                 esp_err_t err = enable_ap(true);
                 if (err != ESP_OK) ESP_LOGW(TAG, "配网热点启动失败: %s", esp_err_to_name(err));
             }

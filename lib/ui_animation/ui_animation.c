@@ -4,6 +4,7 @@
  */
 
 #include <esp_log.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_timer.h>
 #include <stdio.h>
@@ -20,12 +21,18 @@
 static const char *TAG = "UI";
 #define TFT_WIDTH DISPLAY_WIDTH
 #define TFT_HEIGHT DISPLAY_HEIGHT
-#define CHUNK_HEIGHT 20
+#define CHUNK_HEIGHT 10
 #define BUF_SIZE (TFT_WIDTH * CHUNK_HEIGHT * 2)
 static lv_display_t *s_disp;
-static uint8_t s_buf1[BUF_SIZE];
-static uint8_t s_buf2[BUF_SIZE];
+/* 双缓冲优先放 PSRAM：BLE 控制器只能使用内部 RAM，把静态内部缓冲让出来。
+ * PSRAM 分配失败时退回单个内部缓冲。 */
+static uint8_t *s_buf1;
+static uint8_t *s_buf2;
+static uint8_t s_buf_fallback[BUF_SIZE];
 static lv_obj_t *s_spinner;
+static lv_obj_t *s_focus_badge;
+static lv_obj_t *s_focus_label;
+static char s_focus_text[24];
 
 static void lvgl_flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
@@ -48,8 +55,13 @@ static void lvgl_init(void)
 
     s_disp = lv_display_create(TFT_WIDTH, TFT_HEIGHT);
     lv_display_set_flush_cb(s_disp, lvgl_flush_cb);
-    lv_display_set_buffers(s_disp, s_buf1, s_buf2, sizeof(s_buf1),
+    /* SPI DMA 不能直接读 PSRAM；PSRAM 缓冲会触发运行时 bounce buffer 分配，
+     * BLE 初始化后内部 RAM 不足。这里使用 6.4KB 内部单缓冲，保证显示稳定。 */
+    s_buf1 = s_buf_fallback;
+    s_buf2 = NULL;
+    lv_display_set_buffers(s_disp, s_buf1, s_buf2, BUF_SIZE,
                            LV_DISPLAY_RENDER_MODE_PARTIAL);
+    ESP_LOGI(TAG, "LVGL 缓冲: 内部单缓冲");
 
     /* RGB565_SWAPPED 解决 SPI MSB/LSB 字节序 */
     lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
@@ -67,6 +79,9 @@ static void ui_reset_screen(void)
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
     s_spinner = NULL;
+    s_focus_badge = NULL;
+    s_focus_label = NULL;
+    s_focus_text[0] = '\0';
     /* 深色背景 */
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x1a1a2e), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
@@ -318,7 +333,7 @@ void ui_animation_show_pairing(const ui_pairing_info_t *info)
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
 
     pair_label(scr, state == 2 ? "正在连接" : state == 5 ? "需要处理" : "绑定设备",
-               20, 0xffffff, 0, 10, TFT_WIDTH, LV_TEXT_ALIGN_CENTER);
+               18, 0xffffff, 0, 10, TFT_WIDTH, LV_TEXT_ALIGN_CENTER);
 
     const char *code = info ? info->code : NULL;
     const char *server = info ? info->server_url : NULL;
@@ -326,7 +341,7 @@ void ui_animation_show_pairing(const ui_pairing_info_t *info)
         char url[384];
         snprintf(url, sizeof(url), "%s/pair?code=%s", server, code);
         lv_obj_t *qr = lv_qrcode_create(scr);
-        lv_qrcode_set_size(qr, 118);
+        lv_qrcode_set_size(qr, 96);
         lv_qrcode_set_dark_color(qr, lv_color_black());
         lv_qrcode_set_light_color(qr, lv_color_white());
         if (lv_qrcode_update(qr, url, strlen(url)) != LV_RESULT_OK) {
@@ -335,23 +350,31 @@ void ui_animation_show_pairing(const ui_pairing_info_t *info)
             lv_obj_set_pos(qr, 14, 48);
         }
 
-        pair_label(scr, "配对码", 13, 0x9aa4b2, 146, 50, 160, LV_TEXT_ALIGN_LEFT);
+        pair_label(scr, "配对码", 14, 0x9aa4b2, 146, 50, 160, LV_TEXT_ALIGN_LEFT);
         lv_obj_t *code_label = pair_label(scr, code, 30, 0xffffff, 146, 66, 160, LV_TEXT_ALIGN_LEFT);
         lv_obj_set_style_text_letter_space(code_label, 3, LV_PART_MAIN);
         pair_label(scr, info->message && info->message[0] ? info->message : "登录用户平台后输入配对码",
-                   12, 0xd0d5dd, 146, 112, 160, LV_TEXT_ALIGN_LEFT);
-        pair_label(scr, server, 10, 0x667085, 146, 158, 160, LV_TEXT_ALIGN_LEFT);
-        pair_label(scr, "手机扫码，或访问服务器 /pair", 10, 0x667085,
+                   14, 0xd0d5dd, 146, 112, 160, LV_TEXT_ALIGN_LEFT);
+        pair_label(scr, server, 14, 0x667085, 146, 158, 160, LV_TEXT_ALIGN_LEFT);
+        pair_label(scr, "手机扫码，或访问服务器 /pair", 14, 0x667085,
                    0, 210, TFT_WIDTH, LV_TEXT_ALIGN_CENTER);
     } else {
         s_spinner = lv_spinner_create(scr);
         lv_obj_set_size(s_spinner, 52, 52);
         lv_obj_align(s_spinner, LV_ALIGN_CENTER, 0, -22);
         pair_label(scr, info && info->message && info->message[0] ? info->message : "等待网络…",
-                   15, 0xd0d5dd, 20, 154, TFT_WIDTH - 40, LV_TEXT_ALIGN_CENTER);
-        if (server && server[0]) pair_label(scr, server, 10, 0x667085,
+                   14, 0xd0d5dd, 20, 154, TFT_WIDTH - 40, LV_TEXT_ALIGN_CENTER);
+        if (server && server[0]) pair_label(scr, server, 14, 0x667085,
                    20, 198, TFT_WIDTH - 40, LV_TEXT_ALIGN_CENTER);
     }
+}
+
+void ui_animation_release_pairing_fonts(void)
+{
+    /* 配对成功后 30px 配对码和 14px 提示字体不再使用；14px 在需要行情时
+     * 会由 banner 重新按需创建。释放它们给 BLE 与 TLS 让出堆。 */
+    cjk_font_release(30);
+    cjk_font_release(14);
 }
 
 void ui_animation_prepare_image_mode(void)
@@ -453,4 +476,54 @@ void ui_animation_show_submit_bar(bool success)
     ui_animation_invalidate_bottom_bar();
 
     #undef RGB24_TO_565_SWAPPED
+}
+
+/* ---------- 内容页番茄角标（LVGL 对象覆盖在直接绘制的图片上） ---------- */
+
+void ui_animation_show_focus_badge(const char *text, bool active)
+{
+    if (!text || !text[0]) {
+        if (s_focus_badge) {
+            lv_obj_delete(s_focus_badge);
+            s_focus_badge = NULL;
+            s_focus_label = NULL;
+        }
+        s_focus_text[0] = '\0';
+        return;
+    }
+
+    if (!s_focus_badge) {
+        lv_obj_t *badge = lv_obj_create(lv_screen_active());
+        if (!badge) return;
+        lv_obj_set_size(badge, 112, 24);
+        lv_obj_align(badge, LV_ALIGN_TOP_RIGHT, -6, 6);
+        lv_obj_set_style_bg_color(badge, lv_color_hex(0x0b1220), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_border_width(badge, 0, LV_PART_MAIN);
+        lv_obj_set_style_radius(badge, 8, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(badge, 0, LV_PART_MAIN);
+        lv_obj_set_scrollable(badge, false);
+
+        lv_obj_t *label = lv_label_create(badge);
+        if (!label) {
+            lv_obj_delete(badge);
+            return;
+        }
+        const lv_font_t *font = cjk_font_get(18);
+        if (font) lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
+        lv_obj_set_style_text_color(label, lv_color_hex(active ? 0x2ecc71 : 0x9aa4b2), LV_PART_MAIN);
+        lv_obj_center(label);
+        s_focus_badge = badge;
+        s_focus_label = label;
+        s_focus_text[0] = '\0';
+    }
+
+    if (strcmp(s_focus_text, text) != 0) {
+        snprintf(s_focus_text, sizeof(s_focus_text), "%s", text);
+        if (s_focus_label) {
+            lv_label_set_text(s_focus_label, s_focus_text);
+            lv_obj_set_style_text_color(s_focus_label,
+                lv_color_hex(active ? 0x2ecc71 : 0x9aa4b2), LV_PART_MAIN);
+        }
+    }
 }

@@ -308,6 +308,10 @@ button:focus-visible,input:focus-visible,summary:focus-visible,a:focus-visible{o
 .sheet-actions{display:flex;gap:8px;margin-top:2px}
 .sheet-actions .btn{flex:1}
 .warnbox{padding:12px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:12px;line-height:1.5}
+.focus-row{display:flex;align-items:center;gap:11px}
+.focus-actions{display:flex;gap:8px;margin:12px 0 10px}
+.focus-actions .btn{flex:1}
+.focus-actions .btn:disabled{opacity:.55;pointer-events:none}
 .toast{
   position:fixed;left:50%;bottom:86px;z-index:40;transform:translateX(-50%);
   max-width:calc(100% - 36px);

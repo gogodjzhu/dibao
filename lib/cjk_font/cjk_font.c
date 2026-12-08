@@ -4,6 +4,7 @@
  */
 
 #include <string.h>
+#include <esp_heap_caps.h>
 #include <esp_partition.h>
 #include <esp_system.h>
 #include <esp_log.h>
@@ -105,8 +106,8 @@ const lv_font_t *cjk_font_get(int size_px)
     lv_font_t *font = lv_tiny_ttf_create_data_ex(s_font_data, s_font_size, size_px,
                                                  LV_FONT_KERNING_NONE, CJK_FONT_CACHE_CNT);
     if (font == NULL) {
-        ESP_LOGE(TAG, "创建 %dpx 中文字体失败（可用堆 %d）",
-                 size_px, (int)esp_get_free_heap_size());
+        ESP_LOGE(TAG, "创建 %dpx 中文字体失败（内部堆 %u）",
+                 size_px, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
         return NULL;
     }
 
@@ -114,6 +115,23 @@ const lv_font_t *cjk_font_get(int size_px)
     s_slots[s_slot_count].font    = font;
     s_slot_count++;
 
-    ESP_LOGI(TAG, "创建中文字体 %dpx（可用堆 %d）", size_px, (int)esp_get_free_heap_size());
+    ESP_LOGI(TAG, "创建中文字体 %dpx（内部堆 %u）", size_px,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     return font;
+}
+
+void cjk_font_release(int size_px)
+{
+    for (int i = 0; i < s_slot_count; i++) {
+        if (s_slots[i].size_px != size_px) continue;
+
+        lv_tiny_ttf_destroy(s_slots[i].font);
+        for (int j = i; j + 1 < s_slot_count; j++) s_slots[j] = s_slots[j + 1];
+        s_slot_count--;
+        s_slots[s_slot_count].size_px = 0;
+        s_slots[s_slot_count].font = NULL;
+        ESP_LOGI(TAG, "释放中文字体 %dpx（内部堆 %u）", size_px,
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+        return;
+    }
 }

@@ -81,6 +81,11 @@ func (s *Server) registerUser(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/stocks", s.Auth.RequireUser(s.mutating(s.addUserStock)))
 	mux.HandleFunc("PATCH /api/stocks/{id}", s.Auth.RequireUser(s.mutating(s.updateUserStock)))
 	mux.HandleFunc("DELETE /api/stocks/{id}", s.Auth.RequireUser(s.mutating(s.deleteUserStock)))
+	mux.HandleFunc("GET /api/devices/{id}/pomodoro", s.Auth.RequireUser(s.getUserPomodoro))
+	mux.HandleFunc("PUT /api/devices/{id}/pomodoro", s.Auth.RequireUser(s.mutating(s.updateUserPomodoro)))
+	mux.HandleFunc("POST /api/devices/{id}/pomodoro/enroll", s.Auth.RequireUser(s.mutating(s.startUserPomodoroEnroll)))
+	mux.HandleFunc("DELETE /api/devices/{id}/pomodoro/enroll", s.Auth.RequireUser(s.mutating(s.cancelUserPomodoroEnroll)))
+	mux.HandleFunc("DELETE /api/devices/{id}/pomodoro/pairing", s.Auth.RequireUser(s.mutating(s.clearUserPomodoroPairing)))
 }
 
 func (s *Server) registerDevice(mux *http.ServeMux) {
@@ -91,6 +96,9 @@ func (s *Server) registerDevice(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/device/next", s.deviceNext)
 	mux.HandleFunc("GET /v1/device/stocks", s.deviceStocks)
 	mux.HandleFunc("POST /v1/device/rating", s.deviceRating)
+	mux.HandleFunc("GET /v1/device/pomodoro", s.devicePomodoroConfig)
+	mux.HandleFunc("POST /v1/device/pomodoro/state", s.devicePomodoroState)
+	mux.HandleFunc("POST /v1/device/pomodoro/sessions", s.devicePomodoroSessions)
 }
 
 func (s *Server) registerAdmin(mux *http.ServeMux) {
