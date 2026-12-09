@@ -4,7 +4,7 @@
 # 回滚：按脚本末尾打印的 STAMP 恢复 compose 文件后重新 up -d。
 set -euo pipefail
 
-IMAGE_TAG="${IMAGE_TAG:-djzhu/dibao:pomodoro-imgfix-20261208}"
+IMAGE_TAG="${IMAGE_TAG:-djzhu/dibao:sit-presence-20261209}"
 SSH_TARGET="${SSH_TARGET:-ubuntu@gogodjzhu.com}"
 SSH_PORT="${SSH_PORT:-2212}"
 BUNDLE="/home/ubuntu/src/go/src/gogonotebook/cloud/docker-compose/bundle/gogodjzhu"
