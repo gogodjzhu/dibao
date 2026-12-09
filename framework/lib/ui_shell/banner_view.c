@@ -903,7 +903,8 @@ void banner_view_prepare(lv_obj_t *parent, const banner_content_t *content,
     /* 背景底图：从当前内容帧一次性捕获（叠加深色半透明）；
      * 无帧时回退纯色，对应旧 paint_solid 语义（0x203040 → RGB565） */
     if (frame) {
-        const int frame_y0 = TFT_HEIGHT - DISPLAY_BAR_HEIGHT - s_banner_h;
+        /* banner 贴屏幕底边对齐；评分条出现时以 z 序直接盖在 banner 上 */
+        const int frame_y0 = TFT_HEIGHT - s_banner_h;
         for (int y = 0; y < s_banner_h; y++) {
             const uint16_t *src = &frame[(frame_y0 + y) * TFT_WIDTH];
             uint16_t *dst = &s_bg_buf[y * TFT_WIDTH];
@@ -924,7 +925,7 @@ void banner_view_prepare(lv_obj_t *parent, const banner_content_t *content,
     s_canvas = lv_canvas_create(parent);
     lv_canvas_set_buffer(s_canvas, s_canvas_buf, TFT_WIDTH, s_banner_h,
                          LV_COLOR_FORMAT_RGB565_SWAPPED);
-    lv_obj_set_pos(s_canvas, 0, TFT_HEIGHT - DISPLAY_BAR_HEIGHT - s_banner_h);
+    lv_obj_set_pos(s_canvas, 0, TFT_HEIGHT - s_banner_h);
 
     redraw();
 
