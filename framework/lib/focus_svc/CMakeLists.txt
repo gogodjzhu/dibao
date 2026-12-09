@@ -2,5 +2,5 @@
 idf_component_register(
     SRCS "focus_svc.c"
     INCLUDE_DIRS "."
-    REQUIRES kernel sys net_broker app_config pomodoro link_svc
+    REQUIRES kernel sys net_broker app_config sit_reminder link_svc
     PRIV_REQUIRES log)

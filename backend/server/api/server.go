@@ -96,9 +96,8 @@ func (s *Server) registerDevice(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/device/next", s.deviceNext)
 	mux.HandleFunc("GET /v1/device/stocks", s.deviceStocks)
 	mux.HandleFunc("POST /v1/device/rating", s.deviceRating)
-	mux.HandleFunc("GET /v1/device/pomodoro", s.devicePomodoroConfig)
-	mux.HandleFunc("POST /v1/device/pomodoro/state", s.devicePomodoroState)
-	mux.HandleFunc("POST /v1/device/pomodoro/sessions", s.devicePomodoroSessions)
+	mux.HandleFunc("GET /v1/device/presence", s.devicePomodoroConfig)
+	mux.HandleFunc("POST /v1/device/presence", s.devicePresenceReport)
 }
 
 func (s *Server) registerAdmin(mux *http.ServeMux) {

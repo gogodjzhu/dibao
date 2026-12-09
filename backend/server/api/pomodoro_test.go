@@ -1,6 +1,6 @@
 package api
 
-// 番茄专注接口：租户隔离、配对命令、会话幂等与统计聚合。
+// 久坐提醒接口：租户隔离、心跳切段、配对命令与重绑重置。
 
 import (
 	"encoding/json"
@@ -82,6 +82,16 @@ func decodePomodoro(t *testing.T, rec *httptest.ResponseRecorder) pomodoroOvervi
 	return payload
 }
 
+func presenceSegments(t *testing.T, s *Server, deviceID string) []models.DevicePresenceSegment {
+	t.Helper()
+	var segments []models.DevicePresenceSegment
+	if err := s.DB.Where("device_id = ?", deviceID).
+		Order("started_at ASC").Find(&segments).Error; err != nil {
+		t.Fatal(err)
+	}
+	return segments
+}
+
 func TestPomodoroSettingsAreTenantScoped(t *testing.T) {
 	s, deviceA, deviceB, cookieA, cookieB := setupPomodoro(t)
 	pathA := fmt.Sprintf("/api/devices/%d/pomodoro", deviceA.ID)
@@ -92,18 +102,18 @@ func TestPomodoroSettingsAreTenantScoped(t *testing.T) {
 		t.Fatalf("get A: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	got := decodePomodoro(t, rec)
-	if !got.Settings.Enabled || got.Settings.FocusMinutes != 25 || got.Settings.RSSIThreshold != -85 {
+	if !got.Settings.Enabled || got.Settings.SitReminderMinutes != 45 || got.Settings.RSSIThreshold != -85 {
 		t.Fatalf("unexpected defaults: %+v", got.Settings)
 	}
 
 	rec = userPomodoroCall(t, s, cookieA, http.MethodPut, pathA,
-		`{"focus_minutes":50,"min_focus_minutes":30,"away_timeout_seconds":120,"rssi_threshold":-75}`,
+		`{"sit_minutes":30,"away_timeout_seconds":120,"rssi_threshold":-75}`,
 		func(w http.ResponseWriter, r *http.Request) { s.updateUserPomodoro(w, r) })
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update A: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	got = decodePomodoro(t, rec)
-	if got.Settings.FocusMinutes != 50 || got.Settings.MinFocusMinutes != 30 {
+	if got.Settings.SitReminderMinutes != 30 || got.Settings.AwayTimeoutSeconds != 120 {
 		t.Fatalf("settings not persisted: %+v", got.Settings)
 	}
 
@@ -113,7 +123,7 @@ func TestPomodoroSettingsAreTenantScoped(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant read must be 404, got %d", rec.Code)
 	}
-	rec = userPomodoroCall(t, s, cookieB, http.MethodPut, pathA, `{"focus_minutes":30}`,
+	rec = userPomodoroCall(t, s, cookieB, http.MethodPut, pathA, `{"sit_minutes":60}`,
 		func(w http.ResponseWriter, r *http.Request) { s.updateUserPomodoro(w, r) })
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant write must be 404, got %d", rec.Code)
@@ -127,12 +137,101 @@ func TestPomodoroSettingsAreTenantScoped(t *testing.T) {
 		t.Fatalf("wrong device must be 404, got %d", rec.Code)
 	}
 
-	// 最短专注不能超过专注时长。
-	rec = userPomodoroCall(t, s, cookieA, http.MethodPut, pathA,
-		`{"focus_minutes":10,"min_focus_minutes":20}`,
-		func(w http.ResponseWriter, r *http.Request) { s.updateUserPomodoro(w, r) })
+	// 非法参数拒绝。
+	for _, body := range []string{
+		`{"sit_minutes":181}`,
+		`{"sit_minutes":4}`,
+		`{"away_timeout_seconds":9}`,
+		`{"rssi_threshold":-10}`,
+	} {
+		rec = userPomodoroCall(t, s, cookieA, http.MethodPut, pathA, body,
+			func(w http.ResponseWriter, r *http.Request) { s.updateUserPomodoro(w, r) })
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid patch %s must be 400, got %d", body, rec.Code)
+		}
+	}
+}
+
+func TestPresenceHeartbeatSegments(t *testing.T) {
+	s, deviceA, _, cookieA, _ := setupPomodoro(t)
+
+	// 状态翻转开新段；同状态推进当前段结束时刻。
+	beat := func(status string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"status":%q}`, status)
+		rec := deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/presence", body,
+			func(w http.ResponseWriter, r *http.Request) { s.devicePresenceReport(w, r) })
+		if rec.Code != http.StatusOK {
+			t.Fatalf("heartbeat %s: status=%d body=%s", status, rec.Code, rec.Body.String())
+		}
+	}
+
+	beat("present")
+	beat("present")
+	segments := presenceSegments(t, s, deviceA.DeviceID)
+	if len(segments) != 1 || segments[0].Status != "present" {
+		t.Fatalf("same-status heartbeat must extend one segment: %+v", segments)
+	}
+	extended := segments[0].EndedAt
+
+	beat("absent")
+	segments = presenceSegments(t, s, deviceA.DeviceID)
+	if len(segments) != 2 {
+		t.Fatalf("status flip must open new segment: %+v", segments)
+	}
+	if segments[1].Status != "absent" {
+		t.Fatalf("second segment must be absent: %+v", segments[1])
+	}
+	if segments[1].StartedAt.Before(extended) {
+		t.Fatalf("new segment must start at/after last end: %+v vs %v", segments[1].StartedAt, extended)
+	}
+
+	// 心跳断档超过阈值：即使状态不变也切断，避免断网期连成整段。
+	if err := s.DB.Model(&models.DevicePresenceSegment{}).
+		Where("id = ?", segments[1].ID).
+		Update("ended_at", time.Now().Add(-3*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	beat("absent")
+	segments = presenceSegments(t, s, deviceA.DeviceID)
+	if len(segments) != 3 {
+		t.Fatalf("stale heartbeat must cut a new segment: %+v", segments)
+	}
+
+	// 非法状态拒绝。
+	rec := deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/presence", `{"status":"work"}`,
+		func(w http.ResponseWriter, r *http.Request) { s.devicePresenceReport(w, r) })
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("min focus > focus must be 400, got %d", rec.Code)
+		t.Fatalf("invalid status must be 400, got %d", rec.Code)
+	}
+
+	// 用户端看到当前状态与在线标记。
+	pathA := fmt.Sprintf("/api/devices/%d/pomodoro", deviceA.ID)
+	rec = userPomodoroCall(t, s, cookieA, http.MethodGet, pathA, "",
+		func(w http.ResponseWriter, r *http.Request) { s.getUserPomodoro(w, r) })
+	got := decodePomodoro(t, rec)
+	if got.State.Status != "absent" || !got.State.Online {
+		t.Fatalf("unexpected presence state: %+v", got.State)
+	}
+
+	// 久坐提醒次数：在场段时长达到阈值即计一次。
+	now := time.Now()
+	longSit := models.DevicePresenceSegment{
+		DeviceID: deviceA.DeviceID, UserID: *deviceA.UserID,
+		Status: "present",
+		StartedAt: now.Add(-60 * time.Minute), EndedAt: now.Add(-10 * time.Minute),
+	}
+	if err := s.DB.Create(&longSit).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec = userPomodoroCall(t, s, cookieA, http.MethodGet, pathA, "",
+		func(w http.ResponseWriter, r *http.Request) { s.getUserPomodoro(w, r) })
+	got = decodePomodoro(t, rec)
+	if got.Stats.Today.Reminders != 1 {
+		t.Fatalf("50min presence segment must count one reminder: %+v", got.Stats.Today)
+	}
+	if got.Stats.Today.PresentSeconds < 50*60 {
+		t.Fatalf("today present seconds must cover the long segment: %+v", got.Stats.Today)
 	}
 }
 
@@ -150,7 +249,7 @@ func TestPomodoroEnrollAndClearCommands(t *testing.T) {
 		t.Fatalf("unexpected enroll response: %+v err=%v", pairing, err)
 	}
 
-	rec = deviceCall(t, s, "token-a", http.MethodGet, "/v1/device/pomodoro", "",
+	rec = deviceCall(t, s, "token-a", http.MethodGet, "/v1/device/presence", "",
 		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroConfig(w, r) })
 	if rec.Code != http.StatusOK {
 		t.Fatalf("device config: status=%d body=%s", rec.Code, rec.Body.String())
@@ -162,14 +261,17 @@ func TestPomodoroEnrollAndClearCommands(t *testing.T) {
 	if !config.EnrollRequested || config.EnrollNonce == "" {
 		t.Fatalf("device must see enroll command: %+v", config)
 	}
+	if config.Settings.SitReminderMinutes != 45 {
+		t.Fatalf("device config must carry sit minutes: %+v", config.Settings)
+	}
 
-	now := time.Now().UTC()
-	state := fmt.Sprintf(`{"enrolled":true,"irk_fingerprint":"abcd1234","enrolled_at":%q,"present":true,"state":"work","since":%q,"last_seen_at":%q,"rssi":-60,"enroll_nonce":%q,"enroll_result":"enrolled"}`,
-		now.Format(time.RFC3339), now.Add(-time.Minute).Format(time.RFC3339), now.Format(time.RFC3339), config.EnrollNonce)
-	rec = deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/pomodoro/state", state,
-		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroState(w, r) })
+	// 配对回执借道心跳：enrolled 结果顺带指纹，nonce 确认后清空。
+	ack := fmt.Sprintf(`{"status":"present","enrolled":true,"irk_fingerprint":"abcd1234","enroll_nonce":%q,"enroll_result":"enrolled"}`,
+		config.EnrollNonce)
+	rec = deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/presence", ack,
+		func(w http.ResponseWriter, r *http.Request) { s.devicePresenceReport(w, r) })
 	if rec.Code != http.StatusOK {
-		t.Fatalf("state ack: status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("enroll ack: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	rec = userPomodoroCall(t, s, cookieA, http.MethodGet, pathA, "",
@@ -177,6 +279,9 @@ func TestPomodoroEnrollAndClearCommands(t *testing.T) {
 	got := decodePomodoro(t, rec)
 	if !got.Pairing.Enrolled || got.Pairing.Fingerprint != "abcd1234" || got.Pairing.EnrollRequested {
 		t.Fatalf("pairing not updated: %+v", got.Pairing)
+	}
+	if got.Pairing.EnrolledAt == nil {
+		t.Fatalf("enrolled_at must be stamped on server receipt: %+v", got.Pairing)
 	}
 
 	rec = userPomodoroCall(t, s, cookieA, http.MethodDelete, pathA+"/pairing", "",
@@ -188,80 +293,32 @@ func TestPomodoroEnrollAndClearCommands(t *testing.T) {
 		t.Fatalf("clear command not set: %+v err=%v", pairing, err)
 	}
 
-	rec = deviceCall(t, s, "token-a", http.MethodGet, "/v1/device/pomodoro", "",
+	rec = deviceCall(t, s, "token-a", http.MethodGet, "/v1/device/presence", "",
 		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroConfig(w, r) })
 	if err := json.Unmarshal(rec.Body.Bytes(), &config); err != nil || !config.ClearPairing {
 		t.Fatalf("device must see clear command: %+v err=%v", config, err)
 	}
 
-	rec = deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/pomodoro/state",
-		`{"enrolled":true,"present":true,"state":"work","rssi":-60,"pairing_cleared":true}`,
-		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroState(w, r) })
+	rec = deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/presence",
+		`{"status":"absent","enrolled":false,"pairing_cleared":true}`,
+		func(w http.ResponseWriter, r *http.Request) { s.devicePresenceReport(w, r) })
 	if rec.Code != http.StatusOK {
 		t.Fatalf("clear ack: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	rec = userPomodoroCall(t, s, cookieA, http.MethodGet, pathA, "",
 		func(w http.ResponseWriter, r *http.Request) { s.getUserPomodoro(w, r) })
 	got = decodePomodoro(t, rec)
-	// 设备可能清除后立刻重新配对；显式 ack 应结束“清除中”，并保留新的配对状态。
-	if got.Pairing.ClearRequested || !got.Pairing.Enrolled {
+	// 设备可能清除后立刻重新配对；显式 ack 应结束“清除中”。
+	if got.Pairing.ClearRequested || got.Pairing.Enrolled {
 		t.Fatalf("clear ack not handled correctly: %+v", got.Pairing)
 	}
-}
 
-func TestPomodoroSessionsAreIdempotentAndScoped(t *testing.T) {
-	s, deviceA, _, cookieA, cookieB := setupPomodoro(t)
-	now := time.Now().UTC()
-	started := now.Add(-2 * time.Minute).Format(time.RFC3339)
-	ended := now.Add(-time.Minute).Format(time.RFC3339)
-	body := fmt.Sprintf(`{"sessions":[
-		{"session_id":"boot-1","kind":"work","started_at":%q,"ended_at":%q,"duration_seconds":60,"pomodoros":1,"completed":true,"source":"ble"},
-		{"session_id":"boot-2","kind":"rest","started_at":%q,"ended_at":%q,"duration_seconds":30,"pomodoros":0,"completed":true,"source":"ble"}
-	]}`, started, ended, started, ended)
-
-	rec := deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/pomodoro/sessions", body,
-		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroSessions(w, r) })
-	if rec.Code != http.StatusOK {
-		t.Fatalf("sessions: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	var accepted devicePomodoroSessionsResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil || accepted.Accepted != 2 {
-		t.Fatalf("expected 2 accepted, got %+v err=%v", accepted, err)
-	}
-
-	// 重复上报同一批会话不应重复计数。
-	rec = deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/pomodoro/sessions", body,
-		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroSessions(w, r) })
-	if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil || accepted.Accepted != 0 {
-		t.Fatalf("duplicate must be ignored, got %+v err=%v", accepted, err)
-	}
-
-	pathA := fmt.Sprintf("/api/devices/%d/pomodoro", deviceA.ID)
-	rec = userPomodoroCall(t, s, cookieA, http.MethodGet, pathA, "",
-		func(w http.ResponseWriter, r *http.Request) { s.getUserPomodoro(w, r) })
-	got := decodePomodoro(t, rec)
-	if got.Stats.Today.WorkSeconds != 60 || got.Stats.Today.RestSeconds != 30 {
-		t.Fatalf("unexpected today stats: %+v", got.Stats.Today)
-	}
-	if got.Stats.Today.Pomodoros != 1 || got.Stats.Today.Breaks != 1 {
-		t.Fatalf("unexpected pomodoro counts: %+v", got.Stats.Today)
-	}
-	if len(got.Stats.Recent) != 2 {
-		t.Fatalf("expected 2 recent sessions, got %d", len(got.Stats.Recent))
-	}
-
-	// 另一个租户看不到 A 的数据。
-	rec = userPomodoroCall(t, s, cookieB, http.MethodGet, pathA, "",
-		func(w http.ResponseWriter, r *http.Request) { s.getUserPomodoro(w, r) })
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("cross-tenant stats must be 404, got %d", rec.Code)
-	}
-
-	// 设备 B 的会话不会混入设备 A。
-	rec = deviceCall(t, s, "token-b", http.MethodPost, "/v1/device/pomodoro/sessions", body,
-		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroSessions(w, r) })
-	if rec.Code != http.StatusOK {
-		t.Fatalf("device B sessions: status=%d body=%s", rec.Code, rec.Body.String())
+	// 指纹过长拒绝。
+	rec = deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/presence",
+		`{"status":"present","irk_fingerprint":"`+strings.Repeat("x", 40)+`"}`,
+		func(w http.ResponseWriter, r *http.Request) { s.devicePresenceReport(w, r) })
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("oversized fingerprint must be 400, got %d", rec.Code)
 	}
 }
 
@@ -269,20 +326,21 @@ func TestPomodoroRebindResetsTenantData(t *testing.T) {
 	s, deviceA, _, cookieA, cookieB := setupPomodoro(t)
 	pathA := fmt.Sprintf("/api/devices/%d/pomodoro", deviceA.ID)
 
-	// 用户 A 配置并产生一条会话。
-	rec := userPomodoroCall(t, s, cookieA, http.MethodPut, pathA, `{"focus_minutes":50}`,
+	// 用户 A 调整策略并产生一段在场数据。
+	rec := userPomodoroCall(t, s, cookieA, http.MethodPut, pathA, `{"sit_minutes":30}`,
 		func(w http.ResponseWriter, r *http.Request) { s.updateUserPomodoro(w, r) })
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update A: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	now := time.Now().UTC()
-	body := fmt.Sprintf(`{"sessions":[{"session_id":"a-boot-1","kind":"work","started_at":%q,"ended_at":%q,"duration_seconds":60,"pomodoros":1,"completed":true}]}`,
-		now.Add(-2*time.Minute).Format(time.RFC3339), now.Add(-time.Minute).Format(time.RFC3339))
-	rec = deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/pomodoro/sessions", body,
-		func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroSessions(w, r) })
-	if rec.Code != http.StatusOK {
-		t.Fatalf("A session: status=%d body=%s", rec.Code, rec.Body.String())
+	beat := func(token, body string) {
+		t.Helper()
+		r := deviceCall(t, s, token, http.MethodPost, "/v1/device/presence", body,
+			func(w http.ResponseWriter, req *http.Request) { s.devicePresenceReport(w, req) })
+		if r.Code != http.StatusOK {
+			t.Fatalf("heartbeat: status=%d body=%s", r.Code, r.Body.String())
+		}
 	}
+	beat("token-a", `{"status":"present"}`)
 
 	// 模拟设备被解绑后由用户 B 重新绑定。
 	var userB models.User
@@ -300,11 +358,11 @@ func TestPomodoroRebindResetsTenantData(t *testing.T) {
 		t.Fatalf("B get: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	got := decodePomodoro(t, rec)
-	if got.Settings.FocusMinutes != 25 {
+	if got.Settings.SitReminderMinutes != 45 {
 		t.Fatalf("new tenant must get default settings, got %+v", got.Settings)
 	}
-	if got.Stats.Today.WorkSeconds != 0 || len(got.Stats.Recent) != 0 {
-		t.Fatalf("new tenant must not see previous sessions: %+v", got.Stats)
+	if got.State.Status != "" || got.State.Online {
+		t.Fatalf("new tenant must not see previous presence: %+v", got.State)
 	}
 
 	// 原用户 A 不再拥有该设备。
@@ -312,23 +370,5 @@ func TestPomodoroRebindResetsTenantData(t *testing.T) {
 		func(w http.ResponseWriter, r *http.Request) { s.getUserPomodoro(w, r) })
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("previous tenant must lose access, got %d", rec.Code)
-	}
-}
-
-func TestPomodoroSessionValidation(t *testing.T) {
-	s, _, _, _, _ := setupPomodoro(t)
-	now := time.Now().UTC().Format(time.RFC3339)
-	cases := []string{
-		`{"sessions":[{"session_id":"x","kind":"nap","started_at":"` + now + `","ended_at":"` + now + `","duration_seconds":10}]}`,
-		`{"sessions":[{"session_id":"","kind":"work","started_at":"` + now + `","ended_at":"` + now + `","duration_seconds":10}]}`,
-		`{"sessions":[{"session_id":"x","kind":"work","started_at":"bad","ended_at":"` + now + `","duration_seconds":10}]}`,
-		`{"sessions":[]}`,
-	}
-	for _, body := range cases {
-		rec := deviceCall(t, s, "token-a", http.MethodPost, "/v1/device/pomodoro/sessions", body,
-			func(w http.ResponseWriter, r *http.Request) { s.devicePomodoroSessions(w, r) })
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("invalid session must be 400, got %d body=%s", rec.Code, rec.Body.String())
-		}
 	}
 }

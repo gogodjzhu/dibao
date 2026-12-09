@@ -73,6 +73,11 @@ static struct {
 
 static esp_timer_handle_t s_enroll_timer;
 static esp_timer_handle_t s_scan_retry_timer;
+/* 配对成功后主动断开连接：iPhone 已连接时会抑制自身广播，
+ * 保持连接反而让在场探测失明；IRK 到手后延迟几秒断开，
+ * 让 iOS 回到空闲态恢复广播，探测立即生效。 */
+static esp_timer_handle_t s_terminate_timer;
+static uint16_t s_conn_handle;
 static esp_timer_handle_t s_capture_timer;
 static esp_timer_handle_t s_adv_retry_timer;
 static uint8_t s_capture_attempts;
@@ -247,6 +252,9 @@ static void handle_disc(const struct ble_gap_disc_desc *disc)
 
 static void start_scan(void);
 
+/* 配对成功后延迟断开连接（实现在 GAP 事件段）。 */
+static void schedule_terminate(void);
+
 static int irk_iter(int obj_type, union ble_store_value *value, void *cookie)
 {
     (void)obj_type;
@@ -309,6 +317,7 @@ static bool capture_peer_irk(void)
     s_cache_invalidate = true;
     if (s_capture_timer) esp_timer_stop(s_capture_timer);
     finish_enrollment();
+    schedule_terminate();
     return true;
 }
 
@@ -463,6 +472,30 @@ static void scan_retry(void *arg)
     start_scan();
 }
 
+/* 延迟断开回调：此时 IRK 已确认写入本机 NVS，连接使命完成。 */
+static void terminate_link(void *arg)
+{
+    (void)arg;
+    state_lock();
+    uint16_t handle = s_conn_handle;
+    state_unlock();
+    if (!handle) return;
+    ESP_LOGI(TAG, "配对已完成，主动断开连接让手机恢复广播");
+    /* 0x13 = Remote User Terminated Connection。 */
+    int rc = ble_gap_terminate(handle, 0x13);
+    if (rc != 0 && rc != BLE_HS_ENOTCONN) {
+        ESP_LOGW(TAG, "主动断开失败 rc=%d", rc);
+    }
+}
+
+static void schedule_terminate(void)
+{
+    if (!s_terminate_timer) return;
+    esp_timer_stop(s_terminate_timer);
+    /* 延迟数秒：留出 iOS 写完绑定记录与 GATT 收尾的时间窗口。 */
+    esp_timer_start_once(s_terminate_timer, 3000 * 1000);
+}
+
 static int gap_event(struct ble_gap_event *event, void *arg)
 {
     (void)arg;
@@ -474,6 +507,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
              * maybe_restart_advertising() 会以为广播还在而无法重试。 */
             state_lock();
             s_state.advertising = false;
+            s_conn_handle = event->connect.conn_handle;
             state_unlock();
             ESP_LOGI(TAG, "手机已连接，发起配对");
             int rc = ble_gap_security_initiate(event->connect.conn_handle);
@@ -486,6 +520,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISCONNECT:
         ESP_LOGI(TAG, "手机断开 reason=%d", event->disconnect.reason);
+        state_lock();
+        s_conn_handle = 0;
+        state_unlock();
+        if (s_terminate_timer) esp_timer_stop(s_terminate_timer);
         /* 有些 iOS 版本在断开前才把 IRK 写入绑定记录。 */
         if (!s_state.enrolled) {
             if (!capture_peer_irk()) schedule_capture();
@@ -624,10 +662,15 @@ esp_err_t ble_presence_init(void)
         .callback = adv_retry,
         .name = "ble_adv_retry",
     };
+    const esp_timer_create_args_t terminate_args = {
+        .callback = terminate_link,
+        .name = "ble_terminate",
+    };
     esp_err_t err = esp_timer_create(&enroll_args, &s_enroll_timer);
     if (err == ESP_OK) err = esp_timer_create(&scan_args, &s_scan_retry_timer);
     if (err == ESP_OK) err = esp_timer_create(&capture_args, &s_capture_timer);
     if (err == ESP_OK) err = esp_timer_create(&adv_retry_args, &s_adv_retry_timer);
+    if (err == ESP_OK) err = esp_timer_create(&terminate_args, &s_terminate_timer);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "创建 BLE 定时器失败: %s", esp_err_to_name(err));
         return err;

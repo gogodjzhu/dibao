@@ -2,4 +2,4 @@
 idf_component_register(
     SRCS "api_util.c" "link_api.c" "content_api.c" "market_api.c" "focus_api.c"
     INCLUDE_DIRS "."
-    REQUIRES app_config content http_transport json stock_snapshot pomodoro)
+    REQUIRES app_config content http_transport json stock_snapshot sit_reminder)

@@ -27,6 +27,7 @@ static lv_obj_t *s_bar_segments[5];
 static lv_obj_t *s_badge;
 static lv_obj_t *s_badge_label;
 static char s_badge_text[24];
+static lv_obj_t *s_reminder;
 static uint32_t s_shown_item;
 static int8_t s_shown_slot;
 static bool s_built;
@@ -137,6 +138,38 @@ static void apply_badge(const focus_snapshot_t *focus)
     }
 }
 
+static void build_reminder(void)
+{
+    /* 久坐提醒横幅：人还在屏幕前才触发，大字提示起身活动；
+     * 持续显示直到离开判定成立（人真正走开）。 */
+    s_reminder = lv_obj_create(lv_screen_active());
+    lv_obj_set_size(s_reminder, 232, 56);
+    lv_obj_align(s_reminder, LV_ALIGN_TOP_MID, 0, 44);
+    lv_obj_set_style_bg_color(s_reminder, lv_color_hex(0xE67E22), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_reminder, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_reminder, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_reminder, 10, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_reminder, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(s_reminder, false);
+    lv_obj_set_hidden(s_reminder, true);
+
+    lv_obj_t *label = lv_label_create(s_reminder);
+    const lv_font_t *font = cjk_font_get(24);
+    if (font) lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
+    lv_obj_set_style_text_color(label, lv_color_hex(0x201510), LV_PART_MAIN);
+    lv_label_set_text(label, "该起身活动了");
+    lv_obj_center(label);
+}
+
+static void apply_reminder(const focus_snapshot_t *focus)
+{
+    if (!s_reminder) return;
+    bool show = focus && focus->reminding;
+    if (show != lv_obj_is_hidden(s_reminder)) {
+        lv_obj_set_hidden(s_reminder, !show);
+    }
+}
+
 void page_content_build(void)
 {
     banner_view_reset();
@@ -153,6 +186,7 @@ void page_content_build(void)
     build_frame_dscs();
     build_bottom_bar();
     build_badge();
+    build_reminder();
 }
 
 void page_content_apply(const content_snapshot_t *content,
@@ -209,9 +243,11 @@ void page_content_apply(const content_snapshot_t *content,
         }
         banner_view_prepare(scr, &banner, market, frame);
         /* 翻页重建整屏图像会追加为顶层，把 build 时创建的评分条与角标
-         * 全部盖住（后创建者在上）；这里提回最顶层，保证翻页后仍可见。 */
+         * 全部盖住（后创建者在上）；这里提回最顶层，保证翻页后仍可见。
+         * 久坐提醒横幅最后提层，保持最高优先级的视觉提示。 */
         if (s_bar_row) lv_obj_move_to_index(s_bar_row, -1);
         if (s_badge) lv_obj_move_to_index(s_badge, -1);
+        if (s_reminder) lv_obj_move_to_index(s_reminder, -1);
     } else if (market && s_shown_item) {
         /* 行情更新：仅重建左栏 */
         banner_view_set_stocks(market);
@@ -220,4 +256,5 @@ void page_content_apply(const content_snapshot_t *content,
     banner_view_set_progress(content->progress);
     apply_bar(content);
     apply_badge(focus);
+    apply_reminder(focus);
 }

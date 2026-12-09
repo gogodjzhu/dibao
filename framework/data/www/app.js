@@ -143,24 +143,23 @@ function renderPomodoro() {
     enroll.textContent = '等待配对…';
     enroll.disabled = true;
   } else if (enrolled) {
-    stateNode.textContent = p.present ? '已检测到手机' : '已配对手机';
-    hintNode.textContent = p.fingerprint ? 'IRK 指纹 ' + p.fingerprint : '手机密钥只保存在设备本地';
-    setPill(pill, p.present ? '在场' : '已配对', 'ok');
+    stateNode.textContent = p.reminding ? '久坐提醒中' : (p.present ? '已检测到手机' : '已配对手机');
+    hintNode.textContent = p.reminding
+      ? '已连续在场太久，屏幕上正在提示起身活动'
+      : '无需维持蓝牙连接：手机蓝牙开着、人在设备附近即可自动感知';
+    setPill(pill, p.reminding ? '提醒' : (p.present ? '在场' : '已配对'), p.present ? 'ok' : '');
     enroll.textContent = '重新配对';
     enroll.disabled = false;
   } else {
     stateNode.textContent = '未配对手机';
     hintNode.textContent = p.enabled === false
       ? '功能未启用：请先在 dibao 用户管理页的「专注」中开启'
-      : '配对后设备会通过蓝牙判断你在不在附近';
+      : '配对后设备会通过蓝牙判断你在不在附近，无需维持连接';
     setPill(pill, '未配对', '');
     enroll.textContent = '开始配对手机';
     enroll.disabled = p.initialized === false;
   }
   clear.hidden = !enrolled || advertising;
-  if (p.pending_sessions > 0) {
-    hintNode.textContent += ' · 待上传 ' + p.pending_sessions + ' 条会话';
-  }
 }
 
 function renderPairing() {

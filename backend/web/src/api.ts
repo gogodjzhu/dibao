@@ -104,6 +104,10 @@ export const api = {
   devicePomodoro: (id: number) => request<PomodoroOverview>(`/api/devices/${id}/pomodoro`),
   updateDevicePomodoro: (id: number, patch: Partial<PomodoroSettings>) =>
     json<PomodoroOverview>(`/api/devices/${id}/pomodoro`, 'PUT', patch),
+  startPomodoroEnroll: (id: number) =>
+    json<PomodoroPairing>(`/api/devices/${id}/pomodoro/enroll`, 'POST', {}),
+  cancelPomodoroEnroll: (id: number) =>
+    request<PomodoroPairing>(`/api/devices/${id}/pomodoro/enroll`, { method: 'DELETE' }),
   clearPomodoroPairing: (id: number) =>
     request<PomodoroPairing>(`/api/devices/${id}/pomodoro/pairing`, { method: 'DELETE' }),
 

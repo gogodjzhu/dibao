@@ -236,18 +236,24 @@ type ItemRating struct {
 
 func (ItemRating) TableName() string { return "item_ratings" }
 
-// DevicePomodoroSettings 是每台设备的专注配置。IRK 只在设备本地保存，
+// DevicePomodoroSettings 是每台设备的久坐提醒配置。IRK 只在设备本地保存，
 // 服务端只保存策略与配对命令，不接触手机密钥。
+// 番茄时代的字段（focus/break/min_focus/report_sessions）保留在表中
+// 兼容旧库，但代码已不再读写。
 type DevicePomodoroSettings struct {
-	DeviceID        string     `gorm:"primaryKey;size:64" json:"-"`
-	UserID          uint       `gorm:"index;not null" json:"-"`
-	Enabled         bool       `gorm:"not null;default:true" json:"enabled"`
-	FocusMinutes    int        `gorm:"not null;default:25" json:"focus_minutes"`
-	BreakMinutes    int        `gorm:"not null;default:5" json:"break_minutes"`
-	AwayTimeoutSec  int        `gorm:"not null;default:60" json:"away_timeout_seconds"`
-	RSSIThreshold   int        `gorm:"not null;default:-85" json:"rssi_threshold"`
-	MinFocusMinutes int        `gorm:"not null;default:25" json:"min_focus_minutes"`
-	ReportSessions  bool       `gorm:"not null;default:true" json:"report_sessions"`
+	DeviceID string `gorm:"primaryKey;size:64" json:"-"`
+	UserID   uint   `gorm:"index;not null" json:"-"`
+
+	Enabled         bool `gorm:"not null;default:true" json:"enabled"`
+	SitReminderMinutes int `gorm:"not null;default:45" json:"sit_minutes"`
+	AwayTimeoutSec  int  `gorm:"not null;default:60" json:"away_timeout_seconds"`
+	RSSIThreshold   int  `gorm:"not null;default:-85" json:"rssi_threshold"`
+
+	FocusMinutes    int  `gorm:"not null;default:25" json:"-"`
+	BreakMinutes    int  `gorm:"not null;default:5" json:"-"`
+	MinFocusMinutes int  `gorm:"not null;default:25" json:"-"`
+	ReportSessions  bool `gorm:"not null;default:true" json:"-"`
+
 	EnrollNonce     string     `gorm:"size:64;index" json:"-"`
 	EnrollExpiresAt *time.Time `json:"-"`
 	ClearPairing    bool       `gorm:"not null;default:false" json:"-"`
@@ -256,40 +262,32 @@ type DevicePomodoroSettings struct {
 
 func (DevicePomodoroSettings) TableName() string { return "device_pomodoro_settings" }
 
-// DevicePomodoroState 是设备上报的最近一次探测状态，用于管理页展示。
+// DevicePomodoroState 是设备配对回执的落点：仅记录配对状态与指纹，
+// 在场/统计全部由 presence 段表推导，本表不再承载探测状态。
 type DevicePomodoroState struct {
 	DeviceID       string     `gorm:"primaryKey;size:64" json:"-"`
 	UserID         uint       `gorm:"index;not null" json:"-"`
 	Enrolled       bool       `gorm:"not null;default:false" json:"enrolled"`
 	IRKFingerprint string     `gorm:"size:32" json:"irk_fingerprint"`
 	EnrolledAt     *time.Time `json:"enrolled_at"`
-	Present        bool       `gorm:"not null;default:false" json:"present"`
-	State          string     `gorm:"size:16;not null;default:''" json:"state"`
-	Since          *time.Time `json:"since"`
-	LastSeenAt     *time.Time `json:"last_seen_at"`
-	RSSI           int        `gorm:"not null;default:0" json:"rssi"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 func (DevicePomodoroState) TableName() string { return "device_pomodoro_states" }
 
-// PomodoroSession 是按设备幂等保存的工作/休息会话。
-type PomodoroSession struct {
-	ID          uint      `gorm:"primaryKey" json:"-"`
-	DeviceID    string    `gorm:"size:64;uniqueIndex:uk_pomodoro_session,priority:1;index;not null" json:"-"`
-	SessionID   string    `gorm:"size:96;uniqueIndex:uk_pomodoro_session,priority:2;not null" json:"session_id"`
-	UserID      uint      `gorm:"index;not null" json:"-"`
-	Kind        string    `gorm:"size:8;not null" json:"kind"`
-	StartedAt   time.Time `gorm:"index;not null" json:"started_at"`
-	EndedAt     time.Time `gorm:"not null" json:"-"`
-	DurationSec int       `gorm:"not null" json:"duration_seconds"`
-	Pomodoros   int       `gorm:"not null;default:0" json:"pomodoros"`
-	Completed   bool      `gorm:"not null;default:false" json:"completed"`
-	Source      string    `gorm:"size:16;not null;default:''" json:"source"`
-	CreatedAt   time.Time `json:"-"`
+// DevicePresenceSegment 是设备在场状态段：状态变化开新段，
+// 心跳持续推进入中段的结束时刻。服务端按段聚合统计在场/离开时长，
+// 久坐提醒次数按「时长达到阈值的在场段数」推算。
+type DevicePresenceSegment struct {
+	ID        uint      `gorm:"primaryKey" json:"-"`
+	DeviceID  string    `gorm:"size:64;index:idx_presence_segment,priority:1;not null" json:"-"`
+	UserID    uint      `gorm:"index;not null" json:"-"`
+	Status    string    `gorm:"size:8;not null" json:"status"`
+	StartedAt time.Time `gorm:"index:idx_presence_segment,priority:2;not null" json:"started_at"`
+	EndedAt   time.Time `gorm:"not null" json:"ended_at"`
 }
 
-func (PomodoroSession) TableName() string { return "pomodoro_sessions" }
+func (DevicePresenceSegment) TableName() string { return "device_presence_segments" }
 
 // FetchJob 保存代理任务及确认结果；单服务器调度，多代理并行执行。
 type FetchJob struct {

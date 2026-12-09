@@ -11,8 +11,7 @@
 #include "link_svc.h"
 #include "metrics.h"
 #include "net_api.h"
-#include "pomodoro.h"
-#include "pomodoro_store.h"
+#include "sit_reminder_store.h"
 #include "restart_guard.h"
 #include "state_store.h"
 #include "system_state.h"
@@ -133,8 +132,8 @@ static cJSON *pomodoro_status_json(void)
 {
     focus_snapshot_t focus;
     bool has_focus = state_read(FOCUS_STATE_DOMAIN, &focus, sizeof(focus));
-    pomodoro_config_t config;
-    pomodoro_store_get_config(&config);
+    sit_config_t config;
+    sit_reminder_store_get_config(&config);
 
     cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
@@ -146,10 +145,11 @@ static cJSON *pomodoro_status_json(void)
     cJSON_AddNumberToObject(root, "enroll_remaining_ms", has_focus ? focus.enroll_remaining_ms : 0);
     cJSON_AddBoolToObject(root, "scanning", has_focus && focus.scanning);
     cJSON_AddBoolToObject(root, "present", has_focus && focus.present);
+    cJSON_AddBoolToObject(root, "reminding", has_focus && focus.reminding);
     cJSON_AddNumberToObject(root, "rssi", has_focus ? focus.rssi : 0);
     cJSON_AddNumberToObject(root, "resolved_count", has_focus ? focus.resolved_count : 0);
     cJSON_AddBoolToObject(root, "enabled", config.enabled);
-    cJSON_AddNumberToObject(root, "pending_sessions", pomodoro_store_pending());
+    cJSON_AddNumberToObject(root, "sit_minutes", config.sit_minutes);
     return root;
 }
 
@@ -344,9 +344,9 @@ static esp_err_t reset_handler(httpd_req_t *req)
 {
     esp_err_t err = app_config_reset_all();
     if (err != ESP_OK) ESP_LOGW(TAG, "清除配置失败: %s", esp_err_to_name(err));
-    /* 出厂设置同时清除手机 IRK、番茄策略与待上传会话。 */
+    /* 出厂设置同时清除手机 IRK 与久坐提醒策略。 */
     ble_presence_clear_irk();
-    pomodoro_store_reset();
+    sit_reminder_store_reset();
     esp_err_t served = serve_file(req, "success.html");
     if (served == ESP_OK) restart_guard_request(1800);
     return served;

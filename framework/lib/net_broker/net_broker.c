@@ -44,8 +44,7 @@ static content_image_resp_t s_resp_image;
 static rate_req_t s_req_rate;
 static stock_snapshot_t s_resp_stocks;
 static focus_config_resp_t s_resp_focus_config;
-static focus_state_req_t s_req_focus_state;
-static focus_sessions_req_t s_req_focus_sessions;
+static focus_report_req_t s_req_focus_report;
 
 static void *resp_slot(net_ep_t ep)
 {
@@ -57,8 +56,8 @@ static void *resp_slot(net_ep_t ep)
     case NET_EP_NEXT: return &s_resp_next;
     case NET_EP_IMAGE: return &s_resp_image;
     case NET_EP_STOCKS: return &s_resp_stocks;
-    case NET_EP_POMODORO_CONFIG: return &s_resp_focus_config;
-    default: return NULL;   /* rate/health/state/sessions 无响应体 */
+    case NET_EP_PRESENCE_CONFIG: return &s_resp_focus_config;
+    default: return NULL;   /* rate/health/report 无响应体 */
     }
 }
 
@@ -91,9 +90,8 @@ uint32_t net_ep_timeout_ms(net_ep_t ep)
     case NET_EP_IMAGE:
         return 15000 + 15000;
     case NET_EP_STOCKS:
-    case NET_EP_POMODORO_CONFIG:
-    case NET_EP_POMODORO_STATE:
-    case NET_EP_POMODORO_SESSIONS:
+    case NET_EP_PRESENCE_CONFIG:
+    case NET_EP_PRESENCE_REPORT:
         return 45000;
     case NET_EP_RATE:
     case NET_EP_HEALTH:
@@ -109,8 +107,7 @@ size_t broker_req_size(net_ep_t ep)
     case NET_EP_REGISTER: return sizeof(register_req_t);
     case NET_EP_IMAGE: return sizeof(content_image_req_t);
     case NET_EP_RATE: return sizeof(rate_req_t);
-    case NET_EP_POMODORO_STATE: return sizeof(focus_state_req_t);
-    case NET_EP_POMODORO_SESSIONS: return sizeof(focus_sessions_req_t);
+    case NET_EP_PRESENCE_REPORT: return sizeof(focus_report_req_t);
     default: return 0;
     }
 }
@@ -148,8 +145,7 @@ bool broker_request(net_ep_t ep, const void *req, size_t size)
         case NET_EP_REGISTER: s_req_register = *(const register_req_t *)req; break;
         case NET_EP_IMAGE: s_req_image = *(const content_image_req_t *)req; break;
         case NET_EP_RATE: s_req_rate = *(const rate_req_t *)req; break;
-        case NET_EP_POMODORO_STATE: s_req_focus_state = *(const focus_state_req_t *)req; break;
-        case NET_EP_POMODORO_SESSIONS: s_req_focus_sessions = *(const focus_sessions_req_t *)req; break;
+        case NET_EP_PRESENCE_REPORT: s_req_focus_report = *(const focus_report_req_t *)req; break;
         default: break;
         }
         kernel_unlock();
@@ -284,24 +280,15 @@ void broker_execute(net_ep_t ep, uint32_t id)
     case NET_EP_HEALTH:
         api = link_api_health(&config);
         break;
-    case NET_EP_POMODORO_CONFIG:
+    case NET_EP_PRESENCE_CONFIG:
         api = focus_api_config(&config, &s_resp_focus_config);
         break;
-    case NET_EP_POMODORO_STATE: {
-        focus_state_req_t req;
+    case NET_EP_PRESENCE_REPORT: {
+        focus_report_req_t req;
         kernel_lock();
-        req = s_req_focus_state;
+        req = s_req_focus_report;
         kernel_unlock();
-        api = focus_api_state(&config, &req);
-        break;
-    }
-    case NET_EP_POMODORO_SESSIONS: {
-        focus_sessions_req_t req;
-        kernel_lock();
-        req = s_req_focus_sessions;
-        kernel_unlock();
-        tag = req.tag;
-        api = focus_api_sessions(&config, &req);
+        api = focus_api_report(&config, &req);
         break;
     }
     default:

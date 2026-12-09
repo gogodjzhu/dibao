@@ -1,34 +1,41 @@
 package api
 
-// 番茄专注：用户端配置、配对命令与设备端拉取/上报。
+// 久坐提醒与在场统计：用户端配置、配对命令、设备端策略拉取与心跳。
+// 心跳只携带当前在场状态，服务端按接收时刻切段；久坐提醒由设备端
+// 本地触发，提醒次数从段表按「时长达到阈值的在场段数」推算。
 // IRK 只保存在设备本地，服务端不接收、不存储手机密钥。
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"dibao/backend/server/auth"
 	"dibao/backend/server/models"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 const (
-	pomodoroEnrollTTL     = 5 * time.Minute
-	pomodoroMaxSessions   = 50
-	pomodoroMaxSessionSec = 2 * 24 * 3600
+	pomodoroEnrollTTL = 5 * time.Minute
+	// 心跳间隔（设备端 60 秒）的 1.5 倍：超过即视为断网空洞，
+	// 即使状态未变也切断一段，避免离线期被连成整段在场。
+	presenceHeartbeatGap = 90 * time.Second
+	// 最新段结束时刻距今超过该值视为设备离线（页面提示）。
+	presenceOfflineAfter = 2 * time.Minute
 )
+
+const (
+	presenceStatusPresent = "present"
+	presenceStatusAbsent  = "absent"
+)
+
+/* ---------- 视图 ---------- */
 
 type pomodoroSettingsView struct {
 	Enabled            bool `json:"enabled"`
-	FocusMinutes       int  `json:"focus_minutes"`
-	BreakMinutes       int  `json:"break_minutes"`
+	SitReminderMinutes int  `json:"sit_minutes"`
 	AwayTimeoutSeconds int  `json:"away_timeout_seconds"`
 	RSSIThreshold      int  `json:"rssi_threshold"`
-	MinFocusMinutes    int  `json:"min_focus_minutes"`
-	ReportSessions     bool `json:"report_sessions"`
 }
 
 type pomodoroPairingView struct {
@@ -40,77 +47,54 @@ type pomodoroPairingView struct {
 	ClearRequested  bool       `json:"clear_requested"`
 }
 
-type pomodoroStateView struct {
-	Present    bool       `json:"present"`
-	State      string     `json:"state"`
-	Since      *time.Time `json:"since"`
-	LastSeenAt *time.Time `json:"last_seen_at"`
-	RSSI       int        `json:"rssi"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+type presenceTodayStats struct {
+	PresentSeconds int64 `json:"present_seconds"`
+	AbsentSeconds  int64 `json:"absent_seconds"`
+	Reminders      int   `json:"reminders"`
 }
 
-type pomodoroTodayStats struct {
-	WorkSeconds int64 `json:"work_seconds"`
-	RestSeconds int64 `json:"rest_seconds"`
-	Pomodoros   int   `json:"pomodoros"`
-	Breaks      int   `json:"breaks"`
+type presenceDayStats struct {
+	Date          string `json:"date"`
+	PresentSeconds int64 `json:"present_seconds"`
+	AbsentSeconds  int64 `json:"absent_seconds"`
 }
 
-type pomodoroDayStats struct {
-	Date        string `json:"date"`
-	WorkSeconds int64  `json:"work_seconds"`
-	RestSeconds int64  `json:"rest_seconds"`
-	Pomodoros   int    `json:"pomodoros"`
-	Breaks      int    `json:"breaks"`
+type presenceStateView struct {
+	Status              string     `json:"status"` // present / absent / ""（无数据）
+	Online              bool       `json:"online"`
+	CurrentStreakSeconds int64     `json:"current_streak_seconds"`
+	LastHeartbeatAt     *time.Time `json:"last_heartbeat_at"`
 }
 
-type pomodoroSessionView struct {
-	SessionID       string    `json:"session_id"`
-	Kind            string    `json:"kind"`
-	StartedAt       time.Time `json:"started_at"`
-	EndedAt         time.Time `json:"ended_at"`
-	DurationSeconds int       `json:"duration_seconds"`
-	Pomodoros       int       `json:"pomodoros"`
-	Completed       bool      `json:"completed"`
-	Source          string    `json:"source"`
-}
-
-type pomodoroStatsView struct {
-	Today  pomodoroTodayStats    `json:"today"`
-	Week   []pomodoroDayStats    `json:"week"`
-	Recent []pomodoroSessionView `json:"recent"`
+type presenceStatsView struct {
+	Today presenceTodayStats `json:"today"`
+	Week  []presenceDayStats `json:"week"`
 }
 
 type pomodoroOverview struct {
 	Settings pomodoroSettingsView `json:"settings"`
 	Pairing  pomodoroPairingView  `json:"pairing"`
-	State    pomodoroStateView    `json:"state"`
-	Stats    pomodoroStatsView    `json:"stats"`
+	State    presenceStateView    `json:"state"`
+	Stats    presenceStatsView    `json:"stats"`
 }
 
 func defaultPomodoroSettings(deviceID string, userID uint) models.DevicePomodoroSettings {
 	return models.DevicePomodoroSettings{
-		DeviceID:        deviceID,
-		UserID:          userID,
-		Enabled:         true,
-		FocusMinutes:    25,
-		BreakMinutes:    5,
-		AwayTimeoutSec:  60,
-		RSSIThreshold:   -85,
-		MinFocusMinutes: 25,
-		ReportSessions:  true,
+		DeviceID:           deviceID,
+		UserID:             userID,
+		Enabled:            true,
+		SitReminderMinutes: 45,
+		AwayTimeoutSec:     60,
+		RSSIThreshold:       -85,
 	}
 }
 
 func settingsToView(settings *models.DevicePomodoroSettings) pomodoroSettingsView {
 	return pomodoroSettingsView{
 		Enabled:            settings.Enabled,
-		FocusMinutes:       settings.FocusMinutes,
-		BreakMinutes:       settings.BreakMinutes,
+		SitReminderMinutes: settings.SitReminderMinutes,
 		AwayTimeoutSeconds: settings.AwayTimeoutSec,
 		RSSIThreshold:      settings.RSSIThreshold,
-		MinFocusMinutes:    settings.MinFocusMinutes,
-		ReportSessions:     settings.ReportSessions,
 	}
 }
 
@@ -134,17 +118,14 @@ func (s *Server) ensurePomodoroSettings(device *models.Device) (models.DevicePom
 		err = s.DB.Model(&models.DevicePomodoroSettings{}).
 			Where("device_id = ?", device.DeviceID).
 			Updates(map[string]any{
-				"user_id":           defaults.UserID,
-				"enabled":           defaults.Enabled,
-				"focus_minutes":     defaults.FocusMinutes,
-				"break_minutes":     defaults.BreakMinutes,
-				"away_timeout_sec":  defaults.AwayTimeoutSec,
-				"rssi_threshold":    defaults.RSSIThreshold,
-				"min_focus_minutes": defaults.MinFocusMinutes,
-				"report_sessions":   defaults.ReportSessions,
-				"enroll_nonce":      "",
-				"enroll_expires_at": nil,
-				"clear_pairing":     false,
+				"user_id":              defaults.UserID,
+				"enabled":              defaults.Enabled,
+				"sit_reminder_minutes": defaults.SitReminderMinutes,
+				"away_timeout_sec":     defaults.AwayTimeoutSec,
+				"rssi_threshold":       defaults.RSSIThreshold,
+				"enroll_nonce":         "",
+				"enroll_expires_at":    nil,
+				"clear_pairing":        false,
 			}).Error
 		if err != nil {
 			return settings, err
@@ -167,20 +148,6 @@ func pairingFrom(settings *models.DevicePomodoroSettings, state *models.DevicePo
 		view.EnrollExpiresAt = settings.EnrollExpiresAt
 	}
 	return view
-}
-
-func stateToView(state *models.DevicePomodoroState) pomodoroStateView {
-	if state == nil {
-		return pomodoroStateView{}
-	}
-	return pomodoroStateView{
-		Present:    state.Present,
-		State:      state.State,
-		Since:      state.Since,
-		LastSeenAt: state.LastSeenAt,
-		RSSI:       state.RSSI,
-		UpdatedAt:  state.UpdatedAt,
-	}
 }
 
 func (s *Server) loadPomodoroState(deviceID string, userID uint) *models.DevicePomodoroState {
@@ -214,97 +181,126 @@ func (s *Server) userPomodoroDevice(w http.ResponseWriter, r *http.Request) (*mo
 	return &device, true
 }
 
-func (s *Server) pomodoroStats(device *models.Device, settings models.DevicePomodoroSettings) (pomodoroStatsView, error) {
+/* ---------- 段聚合统计 ---------- */
+
+// clampToDay 计算段与某一天 [day, day+24h) 的重叠秒数。
+func overlapSeconds(start, end, day time.Time) int64 {
+	dayEnd := day.AddDate(0, 0, 1)
+	if end.Before(day) || start.After(dayEnd) {
+		return 0
+	}
+	lo := start
+	if lo.Before(day) {
+		lo = day
+	}
+	hi := end
+	if hi.After(dayEnd) {
+		hi = dayEnd
+	}
+	seconds := int64(hi.Sub(lo).Seconds())
+	if seconds < 0 {
+		return 0
+	}
+	return seconds
+}
+
+func (s *Server) presenceStats(device *models.Device, settings models.DevicePomodoroSettings) (presenceStatsView, presenceStateView, error) {
 	now := time.Now()
 	location := now.Location()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, location)
 	weekStart := dayStart.AddDate(0, 0, -6)
-	weekStartOldest := weekStart // 保留清晰语义：最近 7 天包含今天
 
-	var sessions []models.PomodoroSession
-	if err := s.DB.Where("device_id = ? AND user_id = ? AND started_at >= ?",
-		device.DeviceID, *device.UserID, weekStartOldest).
-		Order("started_at ASC").Find(&sessions).Error; err != nil {
-		return pomodoroStatsView{}, err
+	// 载入最近 7 天内结束的全部段；进行中段因心跳持续推进也会命中。
+	var segments []models.DevicePresenceSegment
+	if err := s.DB.Where("device_id = ? AND user_id = ? AND ended_at >= ?",
+		device.DeviceID, *device.UserID, weekStart).
+		Order("started_at ASC").Find(&segments).Error; err != nil {
+		return presenceStatsView{}, presenceStateView{}, err
 	}
 
-	days := make(map[string]*pomodoroDayStats, 7)
-	week := make([]pomodoroDayStats, 0, 7)
+	week := make([]presenceDayStats, 0, 7)
+	buckets := make(map[string]*presenceDayStats, 7)
 	for i := 0; i < 7; i++ {
 		day := dayStart.AddDate(0, 0, i-6)
 		key := day.Format("2006-01-02")
-		week = append(week, pomodoroDayStats{Date: key})
-	}
-	for i := range week {
-		days[week[i].Date] = &week[i]
+		row := presenceDayStats{Date: key}
+		week = append(week, row)
+		buckets[key] = &week[i]
 	}
 
 	todayKey := dayStart.Format("2006-01-02")
-	today := pomodoroTodayStats{}
-	for i := range sessions {
-		session := &sessions[i]
-		key := session.StartedAt.In(location).Format("2006-01-02")
-		bucket := days[key]
-		if bucket == nil {
-			continue
-		}
-		switch session.Kind {
-		case "work":
-			pomodoros := session.Pomodoros
-			if pomodoros == 0 && settings.FocusMinutes > 0 {
-				pomodoros = session.DurationSec / (settings.FocusMinutes * 60)
+	today := presenceTodayStats{}
+	sitSeconds := int64(settings.SitReminderMinutes) * 60
+	for i := range segments {
+		segment := &segments[i]
+		for d := 0; d < 7; d++ {
+			day := dayStart.AddDate(0, 0, d-6)
+			if segment.EndedAt.Before(day) {
+				break
 			}
-			bucket.WorkSeconds += int64(session.DurationSec)
-			bucket.Pomodoros += pomodoros
-			if key == todayKey {
-				today.WorkSeconds += int64(session.DurationSec)
-				today.Pomodoros += pomodoros
+			seconds := overlapSeconds(segment.StartedAt, segment.EndedAt, day)
+			if seconds == 0 {
+				continue
 			}
-		case "rest":
-			bucket.RestSeconds += int64(session.DurationSec)
-			if session.Completed {
-				bucket.Breaks++
-				if key == todayKey {
-					today.Breaks++
+			bucket := buckets[day.Format("2006-01-02")]
+			if bucket == nil {
+				continue
+			}
+			if segment.Status == presenceStatusPresent {
+				bucket.PresentSeconds += seconds
+				if day.Format("2006-01-02") == todayKey {
+					today.PresentSeconds += seconds
+					/* 「持续提醒直到走开」：一段在场达到阈值即一次提醒事件。 */
+					if segment.EndedAt.Sub(segment.StartedAt) >= time.Duration(sitSeconds)*time.Second {
+						today.Reminders++
+					}
+				}
+			} else {
+				bucket.AbsentSeconds += seconds
+				if day.Format("2006-01-02") == todayKey {
+					today.AbsentSeconds += seconds
 				}
 			}
-			if key == todayKey {
-				today.RestSeconds += int64(session.DurationSec)
-			}
 		}
 	}
 
-	var recentRows []models.PomodoroSession
+	// 当前状态：最新一段；结束时刻距今超过两倍心跳视为设备离线。
+	state := presenceStateView{}
+	var latest models.DevicePresenceSegment
 	if err := s.DB.Where("device_id = ? AND user_id = ?", device.DeviceID, *device.UserID).
-		Order("started_at DESC").Limit(20).Find(&recentRows).Error; err != nil {
-		return pomodoroStatsView{}, err
+		Order("started_at DESC").Limit(1).Find(&latest).Error; err != nil {
+		return presenceStatsView{}, presenceStateView{}, err
 	}
-	recent := make([]pomodoroSessionView, 0, len(recentRows))
-	for i := range recentRows {
-		row := &recentRows[i]
-		recent = append(recent, pomodoroSessionView{
-			SessionID: row.SessionID, Kind: row.Kind, StartedAt: row.StartedAt,
-			EndedAt: row.EndedAt, DurationSeconds: row.DurationSec, Pomodoros: row.Pomodoros,
-			Completed: row.Completed, Source: row.Source,
-		})
+	if latest.ID != 0 {
+		state.Status = latest.Status
+		state.LastHeartbeatAt = &latest.EndedAt
+		state.Online = now.Sub(latest.EndedAt) <= presenceOfflineAfter
+		if latest.Status == presenceStatusPresent {
+			streak := now.Sub(latest.StartedAt)
+			if streak < 0 {
+				streak = 0
+			}
+			state.CurrentStreakSeconds = int64(streak.Seconds())
+		}
 	}
-
-	return pomodoroStatsView{Today: today, Week: week, Recent: recent}, nil
+	return presenceStatsView{Today: today, Week: week}, state, nil
 }
 
 func (s *Server) pomodoroOverview(device *models.Device, settings models.DevicePomodoroSettings) (pomodoroOverview, error) {
 	state := s.loadPomodoroState(device.DeviceID, *device.UserID)
-	stats, err := s.pomodoroStats(device, settings)
+	stats, presence, err := s.presenceStats(device, settings)
 	if err != nil {
 		return pomodoroOverview{}, err
 	}
 	return pomodoroOverview{
 		Settings: settingsToView(&settings),
 		Pairing:  pairingFrom(&settings, state),
-		State:    stateToView(state),
+		State:    presence,
 		Stats:    stats,
 	}, nil
 }
+
+/* ---------- 用户端接口 ---------- */
 
 func (s *Server) getUserPomodoro(w http.ResponseWriter, r *http.Request) {
 	device, ok := s.userPomodoroDevice(w, r)
@@ -326,12 +322,9 @@ func (s *Server) getUserPomodoro(w http.ResponseWriter, r *http.Request) {
 
 type pomodoroSettingsPatch struct {
 	Enabled            *bool `json:"enabled"`
-	FocusMinutes       *int  `json:"focus_minutes"`
-	BreakMinutes       *int  `json:"break_minutes"`
+	SitReminderMinutes *int  `json:"sit_minutes"`
 	AwayTimeoutSeconds *int  `json:"away_timeout_seconds"`
 	RSSIThreshold      *int  `json:"rssi_threshold"`
-	MinFocusMinutes    *int  `json:"min_focus_minutes"`
-	ReportSessions     *bool `json:"report_sessions"`
 }
 
 func (s *Server) updateUserPomodoro(w http.ResponseWriter, r *http.Request) {
@@ -349,15 +342,9 @@ func (s *Server) updateUserPomodoro(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if patch.FocusMinutes != nil {
-		if *patch.FocusMinutes < 5 || *patch.FocusMinutes > 180 {
-			writeError(w, http.StatusBadRequest, "invalid_focus", "专注时长必须在 5~180 分钟")
-			return
-		}
-	}
-	if patch.BreakMinutes != nil {
-		if *patch.BreakMinutes < 1 || *patch.BreakMinutes > 60 {
-			writeError(w, http.StatusBadRequest, "invalid_break", "休息时长必须在 1~60 分钟")
+	if patch.SitReminderMinutes != nil {
+		if *patch.SitReminderMinutes < 5 || *patch.SitReminderMinutes > 180 {
+			writeError(w, http.StatusBadRequest, "invalid_sit_minutes", "久坐阈值必须在 5~180 分钟")
 			return
 		}
 	}
@@ -373,44 +360,19 @@ func (s *Server) updateUserPomodoro(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	minFocus := settings.MinFocusMinutes
-	if patch.MinFocusMinutes != nil {
-		minFocus = *patch.MinFocusMinutes
-	}
-	focus := settings.FocusMinutes
-	if patch.FocusMinutes != nil {
-		focus = *patch.FocusMinutes
-	}
-	if minFocus < 1 || minFocus > 180 {
-		writeError(w, http.StatusBadRequest, "invalid_min_focus", "最短专注时长必须在 1~180 分钟")
-		return
-	}
-	if minFocus > focus {
-		writeError(w, http.StatusBadRequest, "invalid_min_focus", "最短专注时长不能超过专注时长")
-		return
-	}
 
 	updates := map[string]any{}
 	if patch.Enabled != nil {
 		updates["enabled"] = *patch.Enabled
 	}
-	if patch.FocusMinutes != nil {
-		updates["focus_minutes"] = *patch.FocusMinutes
-	}
-	if patch.BreakMinutes != nil {
-		updates["break_minutes"] = *patch.BreakMinutes
+	if patch.SitReminderMinutes != nil {
+		updates["sit_reminder_minutes"] = *patch.SitReminderMinutes
 	}
 	if patch.AwayTimeoutSeconds != nil {
 		updates["away_timeout_sec"] = *patch.AwayTimeoutSeconds
 	}
 	if patch.RSSIThreshold != nil {
 		updates["rssi_threshold"] = *patch.RSSIThreshold
-	}
-	if patch.MinFocusMinutes != nil {
-		updates["min_focus_minutes"] = *patch.MinFocusMinutes
-	}
-	if patch.ReportSessions != nil {
-		updates["report_sessions"] = *patch.ReportSessions
 	}
 	if len(updates) > 0 {
 		if err := s.DB.Model(&models.DevicePomodoroSettings{}).
@@ -552,80 +514,59 @@ func (s *Server) devicePomodoroConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-type devicePomodoroStateRequest struct {
-	Enrolled        bool   `json:"enrolled"`
-	IRKFingerprint  string `json:"irk_fingerprint"`
-	EnrolledAt      string `json:"enrolled_at"`
-	Present         bool   `json:"present"`
-	State           string `json:"state"`
-	Since           string `json:"since"`
-	LastSeenAt      string `json:"last_seen_at"`
-	RSSI            int    `json:"rssi"`
-	EnrollNonce     string `json:"enroll_nonce"`
-	EnrollResult    string `json:"enroll_result"`
-	PairingCleared  bool   `json:"pairing_cleared"`
+type devicePresenceReportRequest struct {
+	Status string `json:"status"`
+	/* 配对回执字段：设备仅在等待确认时携带。 */
+	Enrolled       bool   `json:"enrolled"`
+	IRKFingerprint string `json:"irk_fingerprint"`
+	EnrollNonce    string `json:"enroll_nonce"`
+	EnrollResult   string `json:"enroll_result"`
+	PairingCleared bool   `json:"pairing_cleared"`
 }
 
-func (s *Server) devicePomodoroState(w http.ResponseWriter, r *http.Request) {
+// recordPresence 按心跳切段：状态变化或心跳断档超阈值开新段，
+// 否则推进当前段结束时刻。服务端用接收时刻切段，与设备时钟零耦合。
+func (s *Server) recordPresence(device *models.Device, status string, now time.Time) error {
+	var latest models.DevicePresenceSegment
+	if err := s.DB.Where("device_id = ?", device.DeviceID).
+		Order("started_at DESC").Limit(1).Find(&latest).Error; err != nil {
+		return err
+	}
+	if latest.ID != 0 && latest.Status == status && now.Sub(latest.EndedAt) <= presenceHeartbeatGap {
+		return s.DB.Model(&models.DevicePresenceSegment{}).
+			Where("id = ?", latest.ID).
+			Update("ended_at", now).Error
+	}
+	segment := models.DevicePresenceSegment{
+		DeviceID:  device.DeviceID,
+		UserID:    *device.UserID,
+		Status:    status,
+		StartedAt: now,
+		EndedAt:   now,
+	}
+	return s.DB.Create(&segment).Error
+}
+
+func (s *Server) devicePresenceReport(w http.ResponseWriter, r *http.Request) {
 	device, err := s.authenticateDevice(r, false)
 	if err != nil {
 		s.writeDeviceAuthError(w, err)
 		return
 	}
-	var req devicePomodoroStateRequest
+	var req devicePresenceReportRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	req.State = strings.TrimSpace(req.State)
-	switch req.State {
-	case "", "work", "rest":
+	req.Status = strings.TrimSpace(req.Status)
+	switch req.Status {
+	case presenceStatusPresent, presenceStatusAbsent:
 	default:
-		writeError(w, http.StatusBadRequest, "invalid_state", "状态必须是 work、rest 或空")
+		writeError(w, http.StatusBadRequest, "invalid_status", "状态必须是 present 或 absent")
 		return
-	}
-	fingerprint := strings.TrimSpace(req.IRKFingerprint)
-	if len(fingerprint) > 32 {
-		writeError(w, http.StatusBadRequest, "invalid_fingerprint", "IRK 指纹过长")
-		return
-	}
-	if req.RSSI < -120 || req.RSSI > 0 {
-		req.RSSI = 0
 	}
 
 	now := time.Now()
-	state := models.DevicePomodoroState{
-		DeviceID:       device.DeviceID,
-		UserID:         *device.UserID,
-		Enrolled:       req.Enrolled,
-		IRKFingerprint: fingerprint,
-		EnrolledAt:     parseTimeString(req.EnrolledAt),
-		Present:        req.Present,
-		State:          req.State,
-		Since:          parseTimeString(req.Since),
-		LastSeenAt:     parseTimeString(req.LastSeenAt),
-		RSSI:           req.RSSI,
-		UpdatedAt:      now,
-	}
-	updates := map[string]any{
-		"user_id":         state.UserID,
-		"enrolled":        state.Enrolled,
-		"irk_fingerprint": state.IRKFingerprint,
-		"present":         state.Present,
-		"state":           state.State,
-		"since":           state.Since,
-		"last_seen_at":    state.LastSeenAt,
-		"rssi":            state.RSSI,
-		"updated_at":      state.UpdatedAt,
-	}
-	// 设备重启后可能暂时不知道配对时间；保留服务端已有的值。
-	if state.EnrolledAt != nil {
-		updates["enrolled_at"] = state.EnrolledAt
-	}
-	err = s.DB.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "device_id"}},
-		DoUpdates: clause.Assignments(updates),
-	}).Create(&state).Error
-	if err != nil {
+	if err := s.recordPresence(device, req.Status, now); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -635,152 +576,61 @@ func (s *Server) devicePomodoroState(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	settingsUpdates := map[string]any{}
-	if req.EnrollNonce != "" && req.EnrollNonce == settings.EnrollNonce {
-		settingsUpdates["enroll_nonce"] = ""
-		settingsUpdates["enroll_expires_at"] = nil
-	}
-	// 设备确认已经清除本地 IRK 后，结束“清除中”状态。
-	// 即使设备随后立即重新配对，也以这次显式 ack 为准，避免再次误清。
-	if req.PairingCleared || (!req.Enrolled && settings.ClearPairing && req.EnrollNonce == "" && req.EnrollResult == "") {
-		settingsUpdates["clear_pairing"] = false
-	}
-	if len(settingsUpdates) > 0 {
-		if err := s.DB.Model(&models.DevicePomodoroSettings{}).
-			Where("device_id = ?", device.DeviceID).Updates(settingsUpdates).Error; err != nil {
+
+	/* 配对回执：状态表 upsert + 命令确认。回执心跳只在有内容时处理，
+	 * 配对时刻以服务器接收时刻为准，设备端不维护时间戳。 */
+	if req.EnrollNonce != "" || req.EnrollResult != "" || req.PairingCleared || req.IRKFingerprint != "" {
+		fingerprint := strings.TrimSpace(req.IRKFingerprint)
+		if len(fingerprint) > 32 {
+			writeError(w, http.StatusBadRequest, "invalid_fingerprint", "IRK 指纹过长")
+			return
+		}
+		state := models.DevicePomodoroState{
+			DeviceID:       device.DeviceID,
+			UserID:         *device.UserID,
+			Enrolled:       req.Enrolled,
+			IRKFingerprint: fingerprint,
+			UpdatedAt:      now,
+		}
+		if req.EnrollResult == "enrolled" {
+			state.EnrolledAt = &now
+		}
+		updates := map[string]any{
+			"user_id":         state.UserID,
+			"enrolled":        state.Enrolled,
+			"irk_fingerprint": state.IRKFingerprint,
+			"updated_at":      state.UpdatedAt,
+		}
+		// 设备重启后可能暂时不知道配对时间；保留服务端已有的值。
+		if state.EnrolledAt != nil {
+			updates["enrolled_at"] = state.EnrolledAt
+		}
+		if err := s.DB.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "device_id"}},
+			DoUpdates: clause.Assignments(updates),
+		}).Create(&state).Error; err != nil {
 			internalError(w, err)
 			return
 		}
+
+		settingsUpdates := map[string]any{}
+		if req.EnrollNonce != "" && req.EnrollNonce == settings.EnrollNonce {
+			settingsUpdates["enroll_nonce"] = ""
+			settingsUpdates["enroll_expires_at"] = nil
+		}
+		// 设备确认已清除本地 IRK 后，结束“清除中”状态。
+		if req.PairingCleared {
+			settingsUpdates["clear_pairing"] = false
+		}
+		if len(settingsUpdates) > 0 {
+			if err := s.DB.Model(&models.DevicePomodoroSettings{}).
+				Where("device_id = ?", device.DeviceID).Updates(settingsUpdates).Error; err != nil {
+				internalError(w, err)
+				return
+			}
+		}
 	}
+
 	s.DB.Model(device).Update("last_seen", now)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-type pomodoroSessionInput struct {
-	SessionID       string `json:"session_id"`
-	Kind            string `json:"kind"`
-	StartedAt       string `json:"started_at"`
-	EndedAt         string `json:"ended_at"`
-	DurationSeconds int    `json:"duration_seconds"`
-	Pomodoros       int    `json:"pomodoros"`
-	Completed       bool   `json:"completed"`
-	Source          string `json:"source"`
-}
-
-type devicePomodoroSessionsRequest struct {
-	Sessions []pomodoroSessionInput `json:"sessions"`
-}
-
-type devicePomodoroSessionsResponse struct {
-	Accepted int `json:"accepted"`
-}
-
-var errInvalidPomodoroSession = errors.New("会话不合法")
-
-func (s *Server) devicePomodoroSessions(w http.ResponseWriter, r *http.Request) {
-	device, err := s.authenticateDevice(r, false)
-	if err != nil {
-		s.writeDeviceAuthError(w, err)
-		return
-	}
-	var req devicePomodoroSessionsRequest
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	if len(req.Sessions) == 0 || len(req.Sessions) > pomodoroMaxSessions {
-		writeError(w, http.StatusBadRequest, "invalid_sessions", "单次会话数量必须在 1~50 之间")
-		return
-	}
-
-	now := time.Now()
-	rows := make([]models.PomodoroSession, 0, len(req.Sessions))
-	for _, input := range req.Sessions {
-		row, err := buildPomodoroSession(device, input, now)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_session", err.Error())
-			return
-		}
-		rows = append(rows, row)
-	}
-
-	accepted := 0
-	err = s.DB.Transaction(func(tx *gorm.DB) error {
-		for i := range rows {
-			result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows[i])
-			if result.Error != nil {
-				return result.Error
-			}
-			accepted += int(result.RowsAffected)
-		}
-		return nil
-	})
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	s.DB.Model(device).Update("last_seen", now)
-	writeJSON(w, http.StatusOK, devicePomodoroSessionsResponse{Accepted: accepted})
-}
-
-func buildPomodoroSession(device *models.Device, input pomodoroSessionInput, now time.Time) (models.PomodoroSession, error) {
-	sessionID := strings.TrimSpace(input.SessionID)
-	if sessionID == "" || len(sessionID) > 96 {
-		return models.PomodoroSession{}, errInvalidPomodoroSession
-	}
-	kind := strings.TrimSpace(input.Kind)
-	if kind != "work" && kind != "rest" {
-		return models.PomodoroSession{}, errInvalidPomodoroSession
-	}
-	started := parseTimeString(input.StartedAt)
-	ended := parseTimeString(input.EndedAt)
-	if started == nil || ended == nil || ended.Before(*started) {
-		return models.PomodoroSession{}, errInvalidPomodoroSession
-	}
-	if started.After(now.Add(10 * time.Minute)) {
-		return models.PomodoroSession{}, errInvalidPomodoroSession
-	}
-	duration := input.DurationSeconds
-	computed := int(ended.Sub(*started).Seconds())
-	// 设备时钟可能抖动；以时间窗口为基准，拒绝明显不一致的时长。
-	if duration <= 0 || computed <= 0 || duration > computed+300 {
-		duration = computed
-	}
-	if duration <= 0 || duration > pomodoroMaxSessionSec {
-		return models.PomodoroSession{}, errInvalidPomodoroSession
-	}
-	pomodoros := input.Pomodoros
-	if pomodoros < 0 || pomodoros > 1000 {
-		return models.PomodoroSession{}, errInvalidPomodoroSession
-	}
-	if kind == "rest" {
-		pomodoros = 0
-	}
-	source := strings.TrimSpace(input.Source)
-	if len(source) > 16 {
-		source = source[:16]
-	}
-	return models.PomodoroSession{
-		DeviceID:    device.DeviceID,
-		SessionID:   sessionID,
-		UserID:      *device.UserID,
-		Kind:        kind,
-		StartedAt:   started.UTC(),
-		EndedAt:     ended.UTC(),
-		DurationSec: duration,
-		Pomodoros:   pomodoros,
-		Completed:   input.Completed,
-		Source:      source,
-	}, nil
-}
-
-func parseTimeString(raw string) *time.Time {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil
-	}
-	parsed, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		return nil
-	}
-	return &parsed
 }

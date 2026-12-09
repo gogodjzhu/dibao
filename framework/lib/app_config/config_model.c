@@ -155,19 +155,9 @@ bool config_model_health_url(const app_config_t *config, char *out, size_t size)
     return build_url(config, "/v1/health", false, out, size);
 }
 
-bool config_model_pomodoro_url(const app_config_t *config, char *out, size_t size)
+bool config_model_presence_url(const app_config_t *config, char *out, size_t size)
 {
-    return build_url(config, "/v1/device/pomodoro", true, out, size);
-}
-
-bool config_model_pomodoro_state_url(const app_config_t *config, char *out, size_t size)
-{
-    return build_url(config, "/v1/device/pomodoro/state", true, out, size);
-}
-
-bool config_model_pomodoro_sessions_url(const app_config_t *config, char *out, size_t size)
-{
-    return build_url(config, "/v1/device/pomodoro/sessions", true, out, size);
+    return build_url(config, "/v1/device/presence", true, out, size);
 }
 
 bool config_model_hardware_id(const uint8_t mac[6], char *out, size_t size)

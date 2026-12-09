@@ -8,7 +8,7 @@
 #include "config_model.h"
 #include "content_item.h"
 #include "http_transport.h"
-#include "pomodoro.h"
+#include "sit_reminder.h"
 #include "stock_snapshot.h"
 
 #include <stdbool.h>
@@ -29,9 +29,8 @@ typedef enum {
     NET_EP_RATE,
     NET_EP_STOCKS,
     NET_EP_HEALTH,
-    NET_EP_POMODORO_CONFIG,
-    NET_EP_POMODORO_STATE,
-    NET_EP_POMODORO_SESSIONS,
+    NET_EP_PRESENCE_CONFIG,
+    NET_EP_PRESENCE_REPORT,
     NET_EP_COUNT
 } net_ep_t;
 
@@ -98,18 +97,17 @@ content_next_kind_t content_api_classify(const net_result_t *result);
 /* ---------- 行情域（market_api.c） ---------- */
 net_result_t market_api_stocks(const app_config_t *config, stock_snapshot_t *out);
 
-/* ---------- 番茄域（focus_api.c） ---------- */
+/* ---------- 在场域（focus_api.c） ----------
+ * 心跳只携带当前在场状态，服务端按心跳时刻自行切段统计；
+ * 配对命令（enroll/clear）的回执借道心跳包顺带上报。 */
 #define FOCUS_ENROLL_NONCE_MAX 40
 #define FOCUS_TIME_MAX 32
 
 typedef struct {
     bool     enabled;
-    uint16_t focus_minutes;
-    uint16_t break_minutes;
+    uint16_t sit_minutes;
     uint16_t away_timeout_seconds;
     int8_t   rssi_threshold;
-    uint16_t min_focus_minutes;
-    bool     report_sessions;
 } focus_settings_t;
 
 typedef struct {
@@ -122,24 +120,17 @@ typedef struct {
 } focus_config_resp_t;
 
 typedef struct {
-    bool enrolled;
-    char fingerprint[16];
-    char enrolled_at[FOCUS_TIME_MAX];
-    bool present;
-    char state[8];
-    char since[FOCUS_TIME_MAX];
-    char last_seen_at[FOCUS_TIME_MAX];
-    int8_t rssi;
-    char enroll_nonce[FOCUS_ENROLL_NONCE_MAX];
-    char enroll_result[16];
-    bool pairing_cleared;
-} focus_state_req_t;
-
-typedef struct { uint32_t tag; uint8_t count; pomodoro_session_t sessions[4]; } focus_sessions_req_t;
+    char     status[8];          /* "present" / "absent" */
+    /* 以下为配对回执字段：仅等待确认时携带 */
+    bool     enrolled;
+    char     fingerprint[16];
+    char     enroll_nonce[FOCUS_ENROLL_NONCE_MAX];
+    char     enroll_result[16]; /* "enrolled" / "expired" / "failed" */
+    bool     pairing_cleared;
+} focus_report_req_t;
 
 net_result_t focus_api_config(const app_config_t *config, focus_config_resp_t *out);
-net_result_t focus_api_state(const app_config_t *config, const focus_state_req_t *req);
-net_result_t focus_api_sessions(const app_config_t *config, const focus_sessions_req_t *req);
+net_result_t focus_api_report(const app_config_t *config, const focus_report_req_t *req);
 
 #ifdef __cplusplus
 }

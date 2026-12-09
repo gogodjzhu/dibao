@@ -10,17 +10,17 @@ set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 add_library(cjson STATIC "${IDF_PATH}/components/json/cJSON/cJSON.c")
 target_include_directories(cjson PUBLIC "${IDF_PATH}/components/json/cJSON")
 
-# 纯模型库：配置、内容协议、行情、展示状态机、番茄状态机
+# 纯模型库：配置、内容协议、行情、展示状态机、久坐提醒状态机
 add_library(models STATIC
     "${ROOT}/lib/app_config/config_model.c"
     "${ROOT}/lib/content/content_item.c"
     "${ROOT}/lib/stock_snapshot/stock_snapshot.c"
     "${ROOT}/lib/text_utf8/text_utf8.c"
     "${ROOT}/lib/content_svc/content_fsm.c"
-    "${ROOT}/lib/pomodoro/pomodoro.c")
+    "${ROOT}/lib/sit_reminder/sit_reminder.c")
 target_include_directories(models PUBLIC
     "${ROOT}/lib/app_config" "${ROOT}/lib/content" "${ROOT}/lib/stock_snapshot"
-    "${ROOT}/lib/text_utf8" "${ROOT}/lib/content_svc" "${ROOT}/lib/pomodoro" "${ROOT}/lib/ui_limits")
+    "${ROOT}/lib/text_utf8" "${ROOT}/lib/content_svc" "${ROOT}/lib/sit_reminder" "${ROOT}/lib/ui_limits")
 target_link_libraries(models PUBLIC cjson m)
 target_compile_options(models PRIVATE -Wall -Wextra -Werror)
 
@@ -33,7 +33,7 @@ add_library(kern STATIC
 target_include_directories(kern PUBLIC
     "${ROOT}/lib/kernel" "${ROOT}/lib/net_broker" "${ROOT}/lib/net_api"
     "${ROOT}/lib/app_config" "${ROOT}/lib/content" "${ROOT}/lib/http_transport"
-    "${ROOT}/lib/stock_snapshot" "${ROOT}/lib/pomodoro" "${ROOT}/lib/ui_limits"
+    "${ROOT}/lib/stock_snapshot" "${ROOT}/lib/sit_reminder" "${ROOT}/lib/ui_limits"
     "${CMAKE_CURRENT_SOURCE_DIR}/stubs")
 target_link_libraries(kern PUBLIC models)
 target_compile_options(kern PRIVATE -Wall -Wextra -Werror)
@@ -51,10 +51,10 @@ target_link_libraries(test_models PRIVATE models)
 target_compile_options(test_models PRIVATE -Wall -Wextra -Werror)
 add_test(NAME models COMMAND test_models)
 
-add_executable(test_pomodoro test_pomodoro.c)
-target_link_libraries(test_pomodoro PRIVATE models)
-target_compile_options(test_pomodoro PRIVATE -Wall -Wextra -Werror)
-add_test(NAME pomodoro COMMAND test_pomodoro)
+add_executable(test_sit_reminder test_sit_reminder.c)
+target_link_libraries(test_sit_reminder PRIVATE models)
+target_compile_options(test_sit_reminder PRIVATE -Wall -Wextra -Werror)
+add_test(NAME sit_reminder COMMAND test_sit_reminder)
 
 # 内核与代理：事件总线、状态仓库、定时器、端点单飞/超时/迟到释放
 add_executable(test_kernel test_kernel.c)

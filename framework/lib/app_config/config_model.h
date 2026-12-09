@@ -45,9 +45,7 @@ bool config_model_me_url(const app_config_t *config, char *out, size_t size);
 bool config_model_pairing_url(const app_config_t *config, char *out, size_t size);
 bool config_model_pairing_refresh_url(const app_config_t *config, char *out, size_t size);
 bool config_model_health_url(const app_config_t *config, char *out, size_t size);
-bool config_model_pomodoro_url(const app_config_t *config, char *out, size_t size);
-bool config_model_pomodoro_state_url(const app_config_t *config, char *out, size_t size);
-bool config_model_pomodoro_sessions_url(const app_config_t *config, char *out, size_t size);
+bool config_model_presence_url(const app_config_t *config, char *out, size_t size);
 
 bool config_model_http_url(const char *url);
 /* 由芯片 MAC 生成稳定的硬件标识，作为后端设备注册的唯一键。 */

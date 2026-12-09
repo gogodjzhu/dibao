@@ -20,7 +20,7 @@
 #include "net_broker.h"
 #include "net_pool.h"
 #include "nvs_manager.h"
-#include "pomodoro_store.h"
+#include "sit_reminder_store.h"
 #include "portal.h"
 #include "restart_guard.h"
 #include "state_store.h"
@@ -175,14 +175,10 @@ static const focus_env_t s_focus_env = {
     .ble_enroll = env_ble_enroll,
     .ble_clear = env_ble_clear,
     .ble_snapshot = env_ble_snapshot,
-    .store_init = pomodoro_store_init,
-    .store_get_config = pomodoro_store_get_config,
-    .store_set_config = pomodoro_store_set_config,
-    .store_add_session = pomodoro_store_add_session,
-    .store_peek = pomodoro_store_peek,
-    .store_ack = pomodoro_store_ack,
-    .store_pending = pomodoro_store_pending,
-    .store_reset = pomodoro_store_reset,
+    .store_init = sit_reminder_store_init,
+    .store_get_config = sit_reminder_store_get_config,
+    .store_set_config = sit_reminder_store_set_config,
+    .store_reset = sit_reminder_store_reset,
     .epoch_ms = time_service_epoch_ms,
     .boot_id = env_boot_id,
 };
@@ -204,7 +200,7 @@ static void on_command(const event_t *event, void *ctx)
     case EVT_CMD_FACTORY_RESET:
         app_config_reset_all();
         ble_presence_clear_irk();
-        pomodoro_store_reset();
+        sit_reminder_store_reset();
         restart_guard_request(1800);
         break;
     default:

@@ -79,7 +79,7 @@ func Init(cfg *config.DatabaseConfig, app *config.Config) error {
 		&models.ItemRating{},
 		&models.DevicePomodoroSettings{},
 		&models.DevicePomodoroState{},
-		&models.PomodoroSession{},
+		&models.DevicePresenceSegment{},
 		&models.FetchJob{},
 		&models.AppSettings{},
 		&models.AuditLog{},

@@ -73,12 +73,9 @@ export interface Device {
 
 export interface PomodoroSettings {
   enabled: boolean;
-  focus_minutes: number;
-  break_minutes: number;
+  sit_minutes: number;
   away_timeout_seconds: number;
   rssi_threshold: number;
-  min_focus_minutes: number;
-  report_sessions: boolean;
 }
 
 export interface PomodoroPairing {
@@ -90,48 +87,35 @@ export interface PomodoroPairing {
   clear_requested: boolean;
 }
 
-export interface PomodoroState {
-  present: boolean;
-  state: string;
-  since?: string | null;
-  last_seen_at?: string | null;
-  rssi: number;
-  updated_at?: string;
+export interface PresenceState {
+  status: 'present' | 'absent' | '';
+  online: boolean;
+  current_streak_seconds: number;
+  last_heartbeat_at?: string | null;
 }
 
-export interface PomodoroTodayStats {
-  work_seconds: number;
-  rest_seconds: number;
-  pomodoros: number;
-  breaks: number;
+export interface PresenceTodayStats {
+  present_seconds: number;
+  absent_seconds: number;
+  reminders: number;
 }
 
-export interface PomodoroDayStats extends PomodoroTodayStats {
+export interface PresenceDayStats {
   date: string;
+  present_seconds: number;
+  absent_seconds: number;
 }
 
-export interface PomodoroSession {
-  session_id: string;
-  kind: 'work' | 'rest';
-  started_at: string;
-  ended_at: string;
-  duration_seconds: number;
-  pomodoros: number;
-  completed: boolean;
-  source: string;
-}
-
-export interface PomodoroStats {
-  today: PomodoroTodayStats;
-  week: PomodoroDayStats[];
-  recent: PomodoroSession[];
+export interface PresenceStats {
+  today: PresenceTodayStats;
+  week: PresenceDayStats[];
 }
 
 export interface PomodoroOverview {
   settings: PomodoroSettings;
   pairing: PomodoroPairing;
-  state: PomodoroState;
-  stats: PomodoroStats;
+  state: PresenceState;
+  stats: PresenceStats;
 }
 
 export interface Counts {

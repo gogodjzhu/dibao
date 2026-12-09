@@ -46,8 +46,7 @@ net_result_t content_api_image(const app_config_t *c, const char *u, content_ima
 net_result_t content_api_rate(const app_config_t *c, uint32_t id, int r) { (void)c; (void)id; (void)r; return (net_result_t){.error = ESP_OK}; }
 net_result_t market_api_stocks(const app_config_t *c, stock_snapshot_t *out) { (void)c; (void)out; return (net_result_t){.error = ESP_OK}; }
 net_result_t focus_api_config(const app_config_t *c, focus_config_resp_t *out) { (void)c; (void)out; return (net_result_t){.error = ESP_OK}; }
-net_result_t focus_api_state(const app_config_t *c, const focus_state_req_t *r) { (void)c; (void)r; return (net_result_t){.error = ESP_OK}; }
-net_result_t focus_api_sessions(const app_config_t *c, const focus_sessions_req_t *r) { (void)c; (void)r; return (net_result_t){.error = ESP_OK }; }
+net_result_t focus_api_report(const app_config_t *c, const focus_report_req_t *r) { (void)c; (void)r; return (net_result_t){.error = ESP_OK}; }
 
 /* ---------- 事件总线 ---------- */
 

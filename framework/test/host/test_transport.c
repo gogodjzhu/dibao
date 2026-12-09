@@ -176,24 +176,34 @@ static void test_rating(void)
     assert(has_authorization);
 }
 
-static void test_pomodoro_state_payload(void)
+static void test_presence_report_payload(void)
 {
     app_config_t cfg = config();
     response("{}", 200);
-    focus_state_req_t req = {
-        .enrolled = true, .present = true, .rssi = -72,
-        .pairing_cleared = false,
-    };
-    snprintf(req.fingerprint, sizeof(req.fingerprint), "abcd1234");
-    snprintf(req.state, sizeof(req.state), "work");
-    snprintf(req.since, sizeof(req.since), "2026-12-08T08:00:00Z");
-    net_result_t result = focus_api_state(&cfg, &req);
+    /* 常规心跳：只有一个 status 字段。 */
+    focus_report_req_t req = {0};
+    snprintf(req.status, sizeof(req.status), "present");
+    net_result_t result = focus_api_report(&cfg, &req);
     assert(result.error == ESP_OK);
-    assert(strstr(last_url, "/v1/device/pomodoro/state") != NULL);
+    assert(strstr(last_url, "/v1/device/presence") != NULL);
+    assert(strstr(request_body, "\"status\":\"present\"") != NULL);
+    assert(strstr(request_body, "enrolled") == NULL);
+    assert(strstr(request_body, "enroll_nonce") == NULL);
+
+    /* 配对回执心跳：附带回执字段。 */
+    response("{}", 200);
+    focus_report_req_t ack = {0};
+    snprintf(ack.status, sizeof(ack.status), "absent");
+    ack.enrolled = true;
+    ack.pairing_cleared = true;
+    snprintf(ack.fingerprint, sizeof(ack.fingerprint), "abcd1234");
+    snprintf(ack.enroll_nonce, sizeof(ack.enroll_nonce), "nonce-1");
+    snprintf(ack.enroll_result, sizeof(ack.enroll_result), "enrolled");
+    result = focus_api_report(&cfg, &ack);
+    assert(result.error == ESP_OK);
     assert(strstr(request_body, "\"irk_fingerprint\":\"abcd1234\"") != NULL);
-    assert(strstr(request_body, "\"state\":\"work\"") != NULL);
-    assert(strstr(request_body, "\"rssi\":-72") != NULL);
-    assert(strstr(request_body, "\"enrolled\":true") != NULL);
+    assert(strstr(request_body, "\"enroll_result\":\"enrolled\"") != NULL);
+    assert(strstr(request_body, "\"pairing_cleared\":true") != NULL);
 }
 
 static void test_errors(void)
@@ -211,7 +221,7 @@ int main(void)
     test_pairing_and_me();
     test_stocks();
     test_rating();
-    test_pomodoro_state_payload();
+    test_presence_report_payload();
     test_errors();
     puts("transport: PASS");
     return 0;
