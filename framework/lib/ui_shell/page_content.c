@@ -32,6 +32,22 @@ static uint32_t s_shown_item;
 static int8_t s_shown_slot;
 static bool s_built;
 
+/* ---------- 久坐提醒全屏红纱 ---------- */
+
+/* 提醒屏参数：单一警报红、不透明（半透明实测每帧 253ms——RGB565_SWAPPED
+ * 下全屏混合无优化路径，弃用）；炸弹式硬闪——红屏亮 2 秒、灭 2 秒
+ * （灭相露出内容图/banner），整周期 4 秒；持续到离开判定成立。 */
+#define REMINDER_VEIL_OPA LV_OPA_COVER
+#define REMINDER_RED 0xE53935
+#define REMINDER_BLINK_ON_MS 2000
+#define REMINDER_BLINK_OFF_MS 2000
+
+static lv_obj_t *s_reminder_title;
+static lv_obj_t *s_reminder_clock;
+static lv_obj_t *s_reminder_action;
+static char s_reminder_clock_text[16];
+static lv_timer_t *s_reminder_blink_timer;
+
 static void build_frame_dscs(void)
 {
     for (int i = 0; i < MEDIA_SLOTS; i++) {
@@ -138,43 +154,111 @@ static void apply_badge(const focus_snapshot_t *focus)
     }
 }
 
+/* 炸弹式硬闪：红屏亮灭交替、单色无渐变，灭相露出内容图/banner。
+ * 可见性完全由本 timer 拥有——apply 每秒也会跑，但闪起来之后不再碰 hidden。 */
+static void reminder_blink_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    if (!s_reminder) return;
+    if (lv_obj_is_hidden(s_reminder)) {
+        /* 灭相结束：盖回红屏，进入亮相。 */
+        lv_obj_set_hidden(s_reminder, false);
+        lv_timer_set_period(s_reminder_blink_timer, REMINDER_BLINK_ON_MS);
+    } else {
+        /* 亮相期满：露出内容。 */
+        lv_obj_set_hidden(s_reminder, true);
+        lv_timer_set_period(s_reminder_blink_timer, REMINDER_BLINK_OFF_MS);
+    }
+}
+
+static void reminder_blink_start(void)
+{
+    if (s_reminder_blink_timer) return;
+    s_reminder_blink_timer = lv_timer_create(reminder_blink_cb, REMINDER_BLINK_ON_MS, NULL);
+}
+
+static void reminder_blink_stop(void)
+{
+    if (!s_reminder_blink_timer) return;
+    lv_timer_delete(s_reminder_blink_timer);
+    s_reminder_blink_timer = NULL;
+}
+
 static void build_reminder(void)
 {
-    /* 久坐提醒横幅：人还在屏幕前才触发，大字提示起身活动；
-     * 持续显示直到离开判定成立（人真正走开）。 */
+    /* 久坐提醒全屏警报：单一红色硬闪（亮/灭交替），灭相露出内容；
+     * 中央秒表每秒跳动制造倒计时紧迫感；人走开（离开判定成立）即整体消失。 */
     s_reminder = lv_obj_create(lv_screen_active());
-    lv_obj_set_size(s_reminder, 232, 56);
-    lv_obj_align(s_reminder, LV_ALIGN_TOP_MID, 0, 44);
-    lv_obj_set_style_bg_color(s_reminder, lv_color_hex(0xE67E22), LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(s_reminder, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_size(s_reminder, DISPLAY_WIDTH, DISPLAY_HEIGHT);
+    lv_obj_align(s_reminder, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_set_style_bg_color(s_reminder, lv_color_hex(REMINDER_RED), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_reminder, REMINDER_VEIL_OPA, LV_PART_MAIN);
     lv_obj_set_style_border_width(s_reminder, 0, LV_PART_MAIN);
-    lv_obj_set_style_radius(s_reminder, 10, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_reminder, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(s_reminder, 0, LV_PART_MAIN);
     lv_obj_set_scrollable(s_reminder, false);
     lv_obj_set_hidden(s_reminder, true);
 
-    lv_obj_t *label = lv_label_create(s_reminder);
-    const lv_font_t *font = cjk_font_get(24);
-    if (font) lv_obj_set_style_text_font(label, font, LV_PART_MAIN);
-    lv_obj_set_style_text_color(label, lv_color_hex(0x201510), LV_PART_MAIN);
-    lv_label_set_text(label, "该起身活动了");
-    lv_obj_center(label);
+    s_reminder_title = lv_label_create(s_reminder);
+    const lv_font_t *title_font = cjk_font_get(20);
+    if (title_font) lv_obj_set_style_text_font(s_reminder_title, title_font, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_reminder_title, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_label_set_text(s_reminder_title, "已连续在场");
+    lv_obj_align(s_reminder_title, LV_ALIGN_TOP_MID, 0, 46);
+
+    s_reminder_clock = lv_label_create(s_reminder);
+    const lv_font_t *clock_font = cjk_font_get(48);
+    if (clock_font) lv_obj_set_style_text_font(s_reminder_clock, clock_font, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_reminder_clock, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_label_set_text(s_reminder_clock, "00:00");
+    lv_obj_align(s_reminder_clock, LV_ALIGN_CENTER, 0, -6);
+
+    s_reminder_action = lv_label_create(s_reminder);
+    const lv_font_t *action_font = cjk_font_get(24);
+    if (action_font) lv_obj_set_style_text_font(s_reminder_action, action_font, LV_PART_MAIN);
+    lv_obj_set_style_text_color(s_reminder_action, lv_color_hex(0xFFFFFF), LV_PART_MAIN);
+    lv_label_set_text(s_reminder_action, "该起身活动了");
+    lv_obj_align(s_reminder_action, LV_ALIGN_CENTER, 0, 42);
+
+    s_reminder_clock_text[0] = '\0';
 }
 
 static void apply_reminder(const focus_snapshot_t *focus)
 {
     if (!s_reminder) return;
-    /* 直接写入目标状态：LVGL set_hidden 幂等，flag 未变化时不触发重绘。
-     * 此前写成“show != lv_obj_is_hidden()”的 diff 式——目标显示(true)
-     * 与当前隐藏(true)比较恒为相等，横幅一次都显示不出来。 */
+    /* 正式语义：久坐阈值触发后全屏红色硬闪，人走开（离开判定成立）即消失。 */
     bool show = focus && focus->reminding;
-    lv_obj_set_hidden(s_reminder, !show);
+    if (show) {
+        if (!s_reminder_blink_timer) {
+            /* 首次显示：亮相即刻开始，之后的亮灭节奏完全交给 blink timer
+             * （apply 每秒都会跑，不得在灭相窗口里把屏盖回来）。 */
+            lv_obj_set_hidden(s_reminder, false);
+            reminder_blink_start();
+        }
+        /* 中央秒表从角标文案（“专注 mm:ss”）截取，随每秒的角标刷新跳动。 */
+        if (s_reminder_clock && focus) {
+            const char *clock = strstr(focus->badge, "专注 ");
+            if (clock) clock += sizeof("专注 ") - 1;
+            else clock = "00:00";
+            if (strcmp(clock, s_reminder_clock_text) != 0) {
+                snprintf(s_reminder_clock_text, sizeof(s_reminder_clock_text), "%s", clock);
+                lv_label_set_text(s_reminder_clock, s_reminder_clock_text);
+            }
+        }
+    } else {
+        reminder_blink_stop();
+        if (!lv_obj_is_hidden(s_reminder)) {
+            lv_obj_set_hidden(s_reminder, true);
+        }
+    }
 }
 
 void page_content_build(void)
 {
     banner_view_reset();
     lv_anim_delete(NULL, NULL);
+    /* 硬闪 timer 引用即将被 clean 的对象，必须先停掉再清屏。 */
+    reminder_blink_stop();
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x203040), LV_PART_MAIN);
