@@ -206,6 +206,10 @@ void page_content_apply(const content_snapshot_t *content,
             frame = (const uint16_t *)media_frame_ptr((uint8_t)content->frame_slot);
         }
         banner_view_prepare(scr, &banner, market, frame);
+        /* 翻页重建整屏图像会追加为顶层，把 build 时创建的评分条与角标
+         * 全部盖住（后创建者在上）；这里提回最顶层，保证翻页后仍可见。 */
+        if (s_bar_row) lv_obj_move_to_index(s_bar_row, -1);
+        if (s_badge) lv_obj_move_to_index(s_badge, -1);
     } else if (market && s_shown_item) {
         /* 行情更新：仅重建左栏 */
         banner_view_set_stocks(market);
