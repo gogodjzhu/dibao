@@ -94,7 +94,9 @@ static void build_badge(void)
 static void apply_bar(const content_snapshot_t *content)
 {
     if (!s_bar_row) return;
-    if (content->view == APP_RATING) {
+    /* 提交期间保持评分条定格：选定分数的高亮原样保留到请求完成，
+     * 成功/失败后切反馈条，消除"色条消失到绿条出现"的网络往返空档。 */
+    if (content->view == APP_RATING || content->view == APP_SUBMITTING) {
         lv_obj_set_hidden(s_bar_row, false);
         int sel = content->rating;
         if (sel < 0) sel = 0;
