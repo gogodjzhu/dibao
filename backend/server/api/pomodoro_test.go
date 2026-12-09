@@ -214,7 +214,7 @@ func TestPresenceHeartbeatSegments(t *testing.T) {
 		t.Fatalf("unexpected presence state: %+v", got.State)
 	}
 
-	// 久坐提醒次数：在场段时长达到阈值即计一次。
+	// 统计按段聚合：长在场段计入今日在场时长。
 	now := time.Now()
 	longSit := models.DevicePresenceSegment{
 		DeviceID: deviceA.DeviceID, UserID: *deviceA.UserID,
@@ -227,9 +227,6 @@ func TestPresenceHeartbeatSegments(t *testing.T) {
 	rec = userPomodoroCall(t, s, cookieA, http.MethodGet, pathA, "",
 		func(w http.ResponseWriter, r *http.Request) { s.getUserPomodoro(w, r) })
 	got = decodePomodoro(t, rec)
-	if got.Stats.Today.Reminders != 1 {
-		t.Fatalf("50min presence segment must count one reminder: %+v", got.Stats.Today)
-	}
 	if got.Stats.Today.PresentSeconds < 50*60 {
 		t.Fatalf("today present seconds must cover the long segment: %+v", got.Stats.Today)
 	}

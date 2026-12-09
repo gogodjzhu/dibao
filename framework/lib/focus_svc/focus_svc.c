@@ -114,6 +114,8 @@ static void apply_config(const focus_settings_t *settings, uint64_t now)
     };
     s_env.store_set_config(&config);
     sit_reminder_set_config(&s_sit, &config, (int64_t)now);
+    ESP_LOGI(TAG, "久坐策略生效：阈值 %u 分钟，离场判定 %u 秒，RSSI %d dBm",
+             config.sit_minutes, config.away_timeout_sec, (int)config.rssi_threshold);
     if (config.enabled) {
         if (ensure_ble_ready()) s_env.ble_scan(true);
     } else if (s.ble_ready) {

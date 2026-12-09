@@ -187,9 +187,6 @@ export function FocusPage() {
               <Space direction="vertical" size="small">
                 <Space size="middle">
                   {statusTag}
-                  {overview?.stats.today.reminders !== undefined && (
-                    <Text type="secondary">今日久坐提醒 {overview.stats.today.reminders} 次</Text>
-                  )}
                 </Space>
                 <Space size="large">
                   <Statistic title="今日在场" value={fmtDuration(overview?.stats.today.present_seconds ?? 0)} />

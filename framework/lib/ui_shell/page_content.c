@@ -164,10 +164,11 @@ static void build_reminder(void)
 static void apply_reminder(const focus_snapshot_t *focus)
 {
     if (!s_reminder) return;
+    /* 直接写入目标状态：LVGL set_hidden 幂等，flag 未变化时不触发重绘。
+     * 此前写成“show != lv_obj_is_hidden()”的 diff 式——目标显示(true)
+     * 与当前隐藏(true)比较恒为相等，横幅一次都显示不出来。 */
     bool show = focus && focus->reminding;
-    if (show != lv_obj_is_hidden(s_reminder)) {
-        lv_obj_set_hidden(s_reminder, !show);
-    }
+    lv_obj_set_hidden(s_reminder, !show);
 }
 
 void page_content_build(void)

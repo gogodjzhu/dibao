@@ -97,7 +97,6 @@ export interface PresenceState {
 export interface PresenceTodayStats {
   present_seconds: number;
   absent_seconds: number;
-  reminders: number;
 }
 
 export interface PresenceDayStats {

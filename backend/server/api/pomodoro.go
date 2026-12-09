@@ -50,7 +50,6 @@ type pomodoroPairingView struct {
 type presenceTodayStats struct {
 	PresentSeconds int64 `json:"present_seconds"`
 	AbsentSeconds  int64 `json:"absent_seconds"`
-	Reminders      int   `json:"reminders"`
 }
 
 type presenceDayStats struct {
@@ -204,7 +203,7 @@ func overlapSeconds(start, end, day time.Time) int64 {
 	return seconds
 }
 
-func (s *Server) presenceStats(device *models.Device, settings models.DevicePomodoroSettings) (presenceStatsView, presenceStateView, error) {
+func (s *Server) presenceStats(device *models.Device) (presenceStatsView, presenceStateView, error) {
 	now := time.Now()
 	location := now.Location()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, location)
@@ -230,7 +229,6 @@ func (s *Server) presenceStats(device *models.Device, settings models.DevicePomo
 
 	todayKey := dayStart.Format("2006-01-02")
 	today := presenceTodayStats{}
-	sitSeconds := int64(settings.SitReminderMinutes) * 60
 	for i := range segments {
 		segment := &segments[i]
 		for d := 0; d < 7; d++ {
@@ -250,10 +248,6 @@ func (s *Server) presenceStats(device *models.Device, settings models.DevicePomo
 				bucket.PresentSeconds += seconds
 				if day.Format("2006-01-02") == todayKey {
 					today.PresentSeconds += seconds
-					/* 「持续提醒直到走开」：一段在场达到阈值即一次提醒事件。 */
-					if segment.EndedAt.Sub(segment.StartedAt) >= time.Duration(sitSeconds)*time.Second {
-						today.Reminders++
-					}
 				}
 			} else {
 				bucket.AbsentSeconds += seconds
@@ -288,7 +282,7 @@ func (s *Server) presenceStats(device *models.Device, settings models.DevicePomo
 
 func (s *Server) pomodoroOverview(device *models.Device, settings models.DevicePomodoroSettings) (pomodoroOverview, error) {
 	state := s.loadPomodoroState(device.DeviceID, *device.UserID)
-	stats, presence, err := s.presenceStats(device, settings)
+	stats, presence, err := s.presenceStats(device)
 	if err != nil {
 		return pomodoroOverview{}, err
 	}
