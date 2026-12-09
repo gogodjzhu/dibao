@@ -1,0 +1,5 @@
+.pio/
+.build/
+sdkconfig.esp32s3
+*.log
+__pycache__/

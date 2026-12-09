@@ -1,0 +1,218 @@
+/* 传输与按域 API 主机测试：esp_http_client 全桩，验证 URL 构造、
+ * Bearer 头、JSON 打包/解析与错误分类——契约与旧 backend_client 一致。 */
+#include "http_transport.h"
+#include "net_api.h"
+
+#include <esp_http_client.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct host_client { int unused; };
+static struct host_client client;
+static const char *response_body;
+static size_t response_size, response_pos;
+static int64_t response_length;
+static int response_status;
+static bool response_complete;
+static char request_body[2048];
+static char authorization[256];
+static char last_url[512];
+static bool has_authorization;
+
+static void response(const char *body, int status)
+{
+    response_body = body;
+    response_size = body ? strlen(body) : 0;
+    response_length = (int64_t)response_size;
+    response_pos = 0;
+    response_status = status;
+    response_complete = true;
+    request_body[0] = '\0';
+    authorization[0] = '\0';
+    has_authorization = false;
+}
+
+esp_err_t esp_crt_bundle_attach(void *p) { (void)p; return ESP_OK; }
+
+esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *config)
+{
+    assert(config->disable_auto_redirect && config->crt_bundle_attach && config->timeout_ms > 0);
+    snprintf(last_url, sizeof(last_url), "%s", config->url);
+    return &client;
+}
+esp_err_t esp_http_client_set_header(esp_http_client_handle_t c, const char *key, const char *value)
+{
+    assert(c == &client && value);
+    if (!strcmp(key, "Authorization")) {
+        snprintf(authorization, sizeof(authorization), "%s", value);
+        has_authorization = true;
+    }
+    return ESP_OK;
+}
+esp_err_t esp_http_client_open(esp_http_client_handle_t c, int length)
+{
+    (void)c; (void)length;
+    return ESP_OK;
+}
+int64_t esp_http_client_fetch_headers(esp_http_client_handle_t c) { (void)c; return response_length; }
+int esp_http_client_get_status_code(esp_http_client_handle_t c) { (void)c; return response_status; }
+int esp_http_client_read(esp_http_client_handle_t c, char *out, int size)
+{
+    (void)c;
+    size_t remaining = response_size - response_pos;
+    if (!remaining) return 0;
+    if (remaining > (size_t)size) remaining = size;
+    memcpy(out, response_body + response_pos, remaining);
+    response_pos += remaining;
+    return (int)remaining;
+}
+int esp_http_client_write(esp_http_client_handle_t c, const char *data, int size)
+{
+    (void)c;
+    assert(size > 0 && (size_t)size < sizeof(request_body));
+    memcpy(request_body, data, size);
+    request_body[size] = '\0';
+    return size;
+}
+bool esp_http_client_is_complete_data_received(esp_http_client_handle_t c)
+{
+    (void)c;
+    return response_complete && response_pos == response_size;
+}
+esp_err_t esp_http_client_close(esp_http_client_handle_t c) { (void)c; return ESP_OK; }
+esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c) { (void)c; return ESP_OK; }
+esp_err_t esp_http_client_set_method(esp_http_client_handle_t c, int method) { (void)c; assert(method == HTTP_METHOD_POST); return ESP_OK; }
+esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t c, const char *data, int size)
+{
+    (void)c;
+    memcpy(request_body, data, (size_t)size);
+    request_body[size] = '\0';
+    return ESP_OK;
+}
+esp_err_t esp_http_client_perform(esp_http_client_handle_t c) { (void)c; return ESP_OK; }
+
+static app_config_t config(void)
+{
+    app_config_t cfg = {0};
+    cfg.schema_version = APP_CONFIG_SCHEMA;
+    snprintf(cfg.api_base_url, sizeof(cfg.api_base_url), "http://backend:8088");
+    snprintf(cfg.device_id, sizeof(cfg.device_id), "db-test");
+    snprintf(cfg.device_token, sizeof(cfg.device_token), "dbt-token");
+    return cfg;
+}
+
+static void test_get_and_auth(void)
+{
+    app_config_t cfg = config();
+    response("{\"item_id\":3,\"title\":\"Hello\"}", 200);
+    content_item_t item = {0};
+    net_result_t result = content_api_next(&cfg, &item);
+    assert(result.error == ESP_OK && item.id == 3 && !strcmp(item.title, "Hello"));
+    assert(has_authorization && !strcmp(authorization, "Bearer dbt-token"));
+    assert(strstr(last_url, "/v1/device/next") != NULL);
+
+    response("", 204);
+    item = (content_item_t){0};
+    result = content_api_next(&cfg, &item);
+    assert(result.error == ESP_OK && result.http_status == 204 && item.id == 0);
+    assert(content_api_classify(&result) == CONTENT_NEXT_NO_CONTENT);
+}
+
+static void test_register(void)
+{
+    app_config_t cfg = config();
+    cfg.device_token[0] = '\0';
+    cfg.device_id[0] = '\0';
+    response("{\"device_id\":\"db-new\",\"device_token\":\"dbt-new\",\"pairing_code\":\"123456\",\"pairing_expires_at\":\"2026-12-08T12:00:00Z\"}", 200);
+    link_register_resp_t reg;
+    net_result_t result = link_api_register(&cfg, "esp32s3-001122334455", "dibao-esp32s3", "v1", &reg);
+    assert(result.error == ESP_OK && !strcmp(reg.device_id, "db-new") && !strcmp(reg.device_token, "dbt-new"));
+    assert(!strcmp(reg.pairing_code, "123456"));
+    assert(strstr(last_url, "/v1/device/register") != NULL);
+    assert(strstr(request_body, "hardware_id") != NULL);
+    assert(!has_authorization);
+}
+
+static void test_pairing_and_me(void)
+{
+    app_config_t cfg = config();
+    response("{\"status\":\"pending\",\"pairing_code\":\"654321\"}", 200);
+    link_pairing_resp_t pairing;
+    assert(link_api_pairing(&cfg, &pairing).error == ESP_OK);
+    assert(!strcmp(pairing.status, "pending") && !strcmp(pairing.pairing_code, "654321"));
+
+    response("{\"bound\":true,\"name\":\"书桌屏\",\"user_display_name\":\"张三\",\"nfc_url\":\"http://x/n/abc\"}", 200);
+    link_me_resp_t me;
+    assert(link_api_me(&cfg, &me).error == ESP_OK);
+    assert(me.bound && !strcmp(me.device_name, "书桌屏") && !strcmp(me.user_name, "张三"));
+}
+
+static void test_stocks(void)
+{
+    app_config_t cfg = config();
+    response("{\"refresh_seconds\":45,\"watch_count\":1,"
+             "\"stocks\":[{\"code\":\"sh000001\",\"name\":\"上证指数\",\"alias\":\"大盘\",\"change_pct\":-0.82}]}", 200);
+    stock_snapshot_t snapshot = {0};
+    net_result_t result = market_api_stocks(&cfg, &snapshot);
+    assert(result.error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/stocks") != NULL);
+    assert(has_authorization && !strcmp(authorization, "Bearer dbt-token"));
+    assert(snapshot.count == 1 && snapshot.watch_count == 1 && snapshot.refresh_seconds == 45);
+    assert(snapshot.quotes[0].change_bp == -82);
+    assert(!strcmp(snapshot.quotes[0].code, "sh000001"));
+    assert(!strcmp(snapshot.quotes[0].alias, "大盘"));
+}
+
+static void test_rating(void)
+{
+    app_config_t cfg = config();
+    response("{}", 200);
+    assert(content_api_rate(&cfg, 9, 5).error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/rating") != NULL);
+    assert(strstr(request_body, "\"item_id\":9") != NULL);
+    assert(strstr(request_body, "\"rating\":5") != NULL);
+    assert(has_authorization);
+}
+
+static void test_pomodoro_state_payload(void)
+{
+    app_config_t cfg = config();
+    response("{}", 200);
+    focus_state_req_t req = {
+        .enrolled = true, .present = true, .rssi = -72,
+        .pairing_cleared = false,
+    };
+    snprintf(req.fingerprint, sizeof(req.fingerprint), "abcd1234");
+    snprintf(req.state, sizeof(req.state), "work");
+    snprintf(req.since, sizeof(req.since), "2026-12-08T08:00:00Z");
+    net_result_t result = focus_api_state(&cfg, &req);
+    assert(result.error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/pomodoro/state") != NULL);
+    assert(strstr(request_body, "\"irk_fingerprint\":\"abcd1234\"") != NULL);
+    assert(strstr(request_body, "\"state\":\"work\"") != NULL);
+    assert(strstr(request_body, "\"rssi\":-72") != NULL);
+    assert(strstr(request_body, "\"enrolled\":true") != NULL);
+}
+
+static void test_errors(void)
+{
+    app_config_t cfg = config();
+    response("{\"error\":\"device_unbound\"}", 403);
+    net_result_t result = http_transport_get("http://backend:8088/v1/device/next", &cfg, 1024, 100, &(http_blob_t){0});
+    assert(result.error == ESP_ERR_INVALID_RESPONSE && result.http_status == 403);
+}
+
+int main(void)
+{
+    test_get_and_auth();
+    test_register();
+    test_pairing_and_me();
+    test_stocks();
+    test_rating();
+    test_pomodoro_state_payload();
+    test_errors();
+    puts("transport: PASS");
+    return 0;
+}

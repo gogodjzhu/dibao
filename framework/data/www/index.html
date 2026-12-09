@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f7f9fb">
+<title>dibao 配网</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-wifi" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8.6a14 14 0 0 1 19 0"/><path d="M5.6 12.1a9.4 9.4 0 0 1 12.8 0"/><path d="M8.7 15.6a4.8 4.8 0 0 1 6.6 0"/><circle cx="12" cy="19" r="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="6" rx="2"/><rect x="3.5" y="14" width="17" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1-1"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="10" height="10" rx="2"/><path d="M15 9V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0 2 5"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5"/><circle cx="12" cy="17.5" r=".7" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="16" height="19" rx="3"/><path d="M9 18.5h6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+</svg>
+
+<div class="app" id="app">
+  <header class="appbar">
+    <div class="appbrand">
+      <div class="mark"><svg class="icon" aria-hidden="true"><use href="#i-wifi"/></svg></div>
+      <div>
+        <strong id="deviceName">dibao</strong>
+        <span class="sub" id="deviceSub">正在读取设备…</span>
+      </div>
+    </div>
+    <span class="pill" id="connPill"><i></i>读取中</span>
+  </header>
+
+  <main class="scroll" id="appScroll">
+    <section class="page" data-page="status">
+      <div class="status-banner" id="pendingBanner" hidden>
+        <div class="status-icon"><svg class="icon sm" aria-hidden="true"><use href="#i-alert"/></svg></div>
+        <div><strong>等待绑定</strong><span>配对码 <b id="pendingCode">------</b></span></div>
+        <button data-go="pair">去绑定</button>
+      </div>
+      <div class="status-banner ok-banner" id="boundBanner" hidden>
+        <div class="status-icon"><svg class="icon sm" aria-hidden="true"><use href="#i-check"/></svg></div>
+        <div><strong>已绑定</strong><span id="boundText">设备已归属账号</span></div>
+        <button data-go="pair">查看</button>
+      </div>
+      <div class="status-banner" id="setupBanner" hidden>
+        <div class="status-icon"><svg class="icon sm" aria-hidden="true"><use href="#i-alert"/></svg></div>
+        <div><strong>还需要一步</strong><span id="setupText">请配置网络和服务器</span></div>
+        <button data-go="wifi">去配置</button>
+      </div>
+
+      <div class="hero" id="hero">
+        <div class="eyebrow">当前内容</div>
+        <h1 id="heroTitle">正在读取内容…</h1>
+        <div class="meta" id="heroMeta"><span>设备已就绪</span></div>
+      </div>
+
+      <div class="statusgrid">
+        <div class="mini card">
+          <span class="label">WiFi</span>
+          <strong id="statusSsid">—</strong>
+          <span class="muted" id="statusIp">未连接</span>
+        </div>
+        <div class="mini card">
+          <span class="label">服务器</span>
+          <strong id="statusServer">—</strong>
+          <span class="muted" id="statusServerState">未配置</span>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn secondary" data-go="wifi">更换网络</button>
+        <button class="btn secondary" data-go="settings">显示设置</button>
+      </div>
+
+      <details class="details card">
+        <summary>设备信息 <svg class="icon sm" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+        <div class="detailrows">
+          <div class="detailrow"><span>设备 ID</span><b id="infoDevice">—</b></div>
+          <div class="detailrow"><span>固件</span><b id="infoFirmware">—</b></div>
+          <div class="detailrow"><span>型号</span><b id="infoModel">—</b></div>
+          <div class="detailrow"><span>局域网 IP</span><b id="infoIp">—</b></div>
+          <div class="detailrow"><span>配置状态</span><b id="infoConfig">—</b></div>
+        </div>
+      </details>
+    </section>
+
+    <section class="page" data-page="wifi" hidden>
+      <div class="pagehead"><h2>网络</h2><span class="muted" id="wifiPageState">未连接</span></div>
+      <div class="network-current card">
+        <div class="wi"><svg class="icon lg" aria-hidden="true"><use href="#i-wifi"/></svg></div>
+        <div class="grow">
+          <strong id="currentSsid">未连接</strong>
+          <span class="muted" id="currentIp">请选择 WiFi</span>
+        </div>
+        <span class="pill" id="currentPill"><i></i>未连接</span>
+      </div>
+
+      <div class="listhead"><h3>附近的网络</h3><button class="linkbtn" id="rescan">扫描</button></div>
+      <div class="wifi-list" id="wifiList"><div class="empty">正在扫描…</div></div>
+
+      <button class="disclosure" id="manualToggle" aria-expanded="false">
+        手动添加网络 <span class="plus" id="manualPlus">+</span>
+      </button>
+      <div class="manual" id="manualForm" hidden>
+        <label class="field"><span>网络名称</span><input class="input" id="manualSsid" placeholder="SSID" autocomplete="off" maxlength="32"></label>
+        <label class="field"><span>密码</span><input class="input" id="manualPass" type="password" placeholder="开放网络可留空" autocomplete="new-password" maxlength="64"></label>
+        <button class="btn primary" id="manualConnect">连接</button>
+      </div>
+    </section>
+
+    <section class="page" data-page="pair" hidden>
+      <div class="pagehead"><h2>绑定</h2><span class="muted" id="pairStateText">等待确认</span></div>
+
+      <div class="pair-card card" id="pairPending" hidden>
+        <div class="eyebrow">配对码</div>
+        <div class="paircode" id="pairCode">------</div>
+        <div class="muted center">在 dibao 网页确认绑定</div>
+        <a class="btn primary" id="openBind" href="#" target="_blank" rel="noreferrer">
+          打开绑定页面 <svg class="icon sm" aria-hidden="true"><use href="#i-arrow"/></svg>
+        </a>
+        <div class="linkline">
+          <span id="bindLink">等待服务器地址</span>
+          <button id="copyBind" aria-label="复制绑定链接"><svg class="icon sm" aria-hidden="true"><use href="#i-copy"/></svg></button>
+        </div>
+        <button class="linkbtn" id="refreshCode">刷新配对码</button>
+      </div>
+
+      <div class="bound-card card" id="boundCard" hidden>
+        <div class="okicon"><svg class="icon lg" aria-hidden="true"><use href="#i-check"/></svg></div>
+        <div class="grow">
+          <strong id="boundUserName">已绑定</strong>
+          <span id="boundDeviceName">设备可以开始使用</span>
+        </div>
+      </div>
+
+      <div class="card" id="pairMessage" hidden>
+        <div class="eyebrow">设备状态</div>
+        <div style="margin-top:6px;font-size:13px" id="pairMessageText">正在准备设备…</div>
+      </div>
+
+      <div class="card" style="display:flex;align-items:center;gap:11px;padding:14px">
+        <svg class="icon" style="color:var(--muted)" aria-hidden="true"><use href="#i-device"/></svg>
+        <div class="grow"><strong style="display:block;font-size:12px;font-weight:600" id="pairDeviceName">dibao 设备</strong><span class="muted" style="font-size:10px;font-family:var(--font-mono)" id="pairDeviceId">—</span></div>
+        <span class="pill" id="deviceStatePill">读取中</span>
+      </div>
+
+      <div class="card" id="focusCard">
+        <div class="focus-row">
+          <svg class="icon lg" style="color:var(--muted)" aria-hidden="true"><use href="#i-link"/></svg>
+          <div class="grow">
+            <strong style="display:block;font-size:12px;font-weight:600" id="focusState">未配对手机</strong>
+            <span class="muted" style="font-size:10px" id="focusHint">配对后设备会通过蓝牙判断你在不在附近</span>
+          </div>
+          <span class="pill" id="focusPill"><i></i>未配对</span>
+        </div>
+        <div class="focus-actions">
+          <button class="btn primary" id="focusEnroll" type="button">开始配对手机</button>
+          <button class="btn secondary" id="focusClear" type="button" hidden>清除配对</button>
+        </div>
+        <div class="muted" style="font-size:10px;line-height:1.5">
+          点击后打开 iPhone「设置 → 蓝牙」，选择 <b id="focusDeviceName">Dibao-XXXX</b> 完成配对。
+          如果 iPhone 仍保留旧配对记录，请先在蓝牙设置中「忽略此设备」再重试。
+          专注时长、离场判定等策略请在 dibao 用户管理页的「专注」中配置。
+        </div>
+      </div>
+    </section>
+
+    <section class="page" data-page="settings" hidden>
+      <div class="pagehead"><h2>设置</h2><span class="muted">设备配置</span></div>
+      <form class="settings card" id="settingsForm" novalidate>
+        <label class="field">
+          <span>服务器</span>
+          <input class="input" id="serverInput" placeholder="dibao.gogodjzhu.com" inputmode="url" autocomplete="url" spellcheck="false">
+          <small class="hint" id="serverHint">只填域名也可以，保存时会整理成根地址</small>
+        </label>
+
+        <div class="field">
+          <span>显示时长</span>
+          <div class="duration-row">
+            <button type="button" class="chip" data-sec="30">30 秒</button>
+            <button type="button" class="chip" data-sec="60">60 秒</button>
+            <button type="button" class="chip" data-sec="120">120 秒</button>
+            <button type="button" class="chip" data-sec="300">5 分钟</button>
+            <span class="duration-custom"><input class="input" id="customSec" type="number" min="10" max="600" value="60" aria-label="自定义秒数">秒</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>屏幕方向</span>
+          <div class="segmented" id="flipSeg">
+            <button type="button" class="is-on" data-flip="0">正常</button>
+            <button type="button" data-flip="1">180° 翻转</button>
+          </div>
+        </div>
+
+        <div class="save-row">
+          <button type="submit" class="btn primary" style="flex:1" id="saveSettings">保存设置</button>
+          <span class="saved" id="savedText" hidden>已保存</span>
+        </div>
+      </form>
+      <button class="danger-link" id="resetBtn">恢复出厂设置</button>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="设备设置">
+    <button class="tab is-on" data-tab="status"><svg class="icon" aria-hidden="true"><use href="#i-device"/></svg>状态</button>
+    <button class="tab" data-tab="wifi"><svg class="icon" aria-hidden="true"><use href="#i-wifi"/></svg>网络</button>
+    <button class="tab" data-tab="pair"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg>绑定</button>
+    <button class="tab" data-tab="settings"><svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>设置</button>
+  </nav>
+
+  <div class="sheet" id="wifiSheet" hidden>
+    <div class="sheet-panel">
+      <div class="sheet-head">
+        <div><strong id="sheetSsid">WiFi</strong><span id="sheetMeta">输入密码后连接</span></div>
+        <button id="closeWifiSheet" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <label class="field" id="sheetPassField"><span>密码</span><input class="input" id="sheetPass" type="password" placeholder="WiFi 密码" autocomplete="new-password" maxlength="64"></label>
+      <div class="hint error" id="sheetError" hidden>请输入密码</div>
+      <div class="sheet-actions">
+        <button class="btn secondary" id="cancelWifi">取消</button>
+        <button class="btn primary" id="connectWifi">连接</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet" id="resetSheet" hidden>
+    <div class="sheet-panel">
+      <div class="sheet-head">
+        <div><strong>恢复出厂设置？</strong><span>会清除 WiFi、服务器地址和设备令牌</span></div>
+        <button id="closeReset" aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="warnbox">设备将重启并进入配网模式，已绑定的设备需要重新配对。</div>
+      <div class="sheet-actions">
+        <button class="btn secondary" id="cancelReset">取消</button>
+        <button class="btn danger" id="confirmReset">恢复出厂</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
