@@ -4,6 +4,7 @@
 #include "backend_client.h"
 #include "ble_presence.h"
 #include "button_input.h"
+#include "http_transport.h"
 #include "network_worker.h"
 #include "pomodoro.h"
 #include "pomodoro_store.h"
@@ -256,7 +257,12 @@ static esp_err_t server_test_handler(httpd_req_t *req)
     app_config_t config;
     app_config_get_active(&config);
     if (url_value[0]) snprintf(config.api_base_url, sizeof(config.api_base_url), "%s", url_value);
-    net_result_t result = backend_client_health(&config);
+    /* 诊断探测走一次性句柄，不与网络任务的复用句柄竞争 */
+    char health[CONFIG_URL_MAX];
+    net_result_t result = {.error = ESP_ERR_INVALID_ARG};
+    if (config_model_health_url(&config, health, sizeof(health))) {
+        result = http_transport_probe(health, 8000);
+    }
     cJSON *reply = cJSON_CreateObject();
     cJSON_AddBoolToObject(reply, "ok", result.error == ESP_OK && result.http_status == 200);
     cJSON_AddNumberToObject(reply, "http_status", result.http_status);

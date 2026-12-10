@@ -78,13 +78,16 @@ static void handle_line(char *line)
     } else if (strncmp(line, "testurl ", 8) == 0) {
         char url[CONFIG_URL_MAX];
         if (sscanf(line + 8, "%255s", url) == 1 && config_model_http_url(url)) {
-            app_config_t config;
-            app_config_get_active(&config);
-            char saved[CONFIG_URL_MAX];
-            snprintf(saved, sizeof(saved), "%s", config.api_base_url);
-            snprintf(config.api_base_url, sizeof(config.api_base_url), "%s", url);
-            net_result_t result = link_api_health(&config);
-            snprintf(config.api_base_url, sizeof(config.api_base_url), "%s", saved);
+            /* 诊断探测走一次性句柄，不与网络任务的复用句柄竞争；
+             * 从活动配置拷贝保证 schema 校验通过，只覆盖目标地址 */
+            app_config_t probe;
+            app_config_get_active(&probe);
+            snprintf(probe.api_base_url, sizeof(probe.api_base_url), "%s", url);
+            char health[CONFIG_URL_MAX];
+            net_result_t result = {.error = ESP_ERR_INVALID_ARG};
+            if (config_model_health_url(&probe, health, sizeof(health))) {
+                result = http_transport_probe(health, 8000);
+            }
             printf("health: err=%s HTTP=%d\n", esp_err_to_name(result.error), result.http_status);
         } else {
             printf("usage: testurl <http://host:port>\n");

@@ -20,6 +20,7 @@ static char request_body[2048];
 static char authorization[256];
 static char last_url[512];
 static bool has_authorization;
+static int init_count;
 
 static void response(const char *body, int status)
 {
@@ -39,8 +40,22 @@ esp_err_t esp_crt_bundle_attach(void *p) { (void)p; return ESP_OK; }
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *config)
 {
     assert(config->disable_auto_redirect && config->crt_bundle_attach && config->timeout_ms > 0);
+    assert(config->keep_alive_enable);
+    init_count++;
     snprintf(last_url, sizeof(last_url), "%s", config->url);
     return &client;
+}
+esp_err_t esp_http_client_set_url(esp_http_client_handle_t c, const char *url)
+{
+    assert(c == &client && url);
+    snprintf(last_url, sizeof(last_url), "%s", url);
+    return ESP_OK;
+}
+esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t c, int timeout_ms)
+{
+    (void)c;
+    assert(timeout_ms > 0);
+    return ESP_OK;
 }
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t c, const char *key, const char *value)
 {
@@ -49,6 +64,12 @@ esp_err_t esp_http_client_set_header(esp_http_client_handle_t c, const char *key
         snprintf(authorization, sizeof(authorization), "%s", value);
         has_authorization = true;
     }
+    return ESP_OK;
+}
+esp_err_t esp_http_client_delete_header(esp_http_client_handle_t c, const char *key)
+{
+    assert(c == &client && key);
+    if (!strcmp(key, "Authorization")) has_authorization = false;
     return ESP_OK;
 }
 esp_err_t esp_http_client_open(esp_http_client_handle_t c, int length)
@@ -83,7 +104,7 @@ bool esp_http_client_is_complete_data_received(esp_http_client_handle_t c)
 }
 esp_err_t esp_http_client_close(esp_http_client_handle_t c) { (void)c; return ESP_OK; }
 esp_err_t esp_http_client_cleanup(esp_http_client_handle_t c) { (void)c; return ESP_OK; }
-esp_err_t esp_http_client_set_method(esp_http_client_handle_t c, int method) { (void)c; assert(method == HTTP_METHOD_POST); return ESP_OK; }
+esp_err_t esp_http_client_set_method(esp_http_client_handle_t c, int method) { (void)c; assert(method == HTTP_METHOD_POST || method == HTTP_METHOD_GET); return ESP_OK; }
 esp_err_t esp_http_client_set_post_field(esp_http_client_handle_t c, const char *data, int size)
 {
     (void)c;
@@ -214,6 +235,37 @@ static void test_errors(void)
     assert(result.error == ESP_ERR_INVALID_RESPONSE && result.http_status == 403);
 }
 
+static void test_connection_reuse(void)
+{
+    /* 连接复用：同域连续请求共享一个客户端句柄，esp_http_client 只 init 一次 */
+    app_config_t cfg = config();
+    int before = init_count;
+    response("{}", 200);
+    assert(content_api_rate(&cfg, 11, 3).error == ESP_OK);
+    response("{\"status\":\"pending\",\"pairing_code\":\"112233\"}", 200);
+    link_pairing_resp_t pairing;
+    assert(link_api_pairing(&cfg, &pairing).error == ESP_OK);
+    assert(init_count == before && init_count == 1);
+}
+
+static void test_token_cleared_without_config(void)
+{
+    /* 图片下载不带 config：复用句柄时必须清掉上一请求残留的 Authorization */
+    app_config_t cfg = config();
+    response("{}", 200);
+    assert(content_api_rate(&cfg, 12, 5).error == ESP_OK);
+    assert(has_authorization);
+
+    /* 尾部 NUL 仅为桩的 strlen 服务，不计入响应体长度 */
+    static const uint8_t fake_jpeg[7] = {0xff, 0xd8, 'f', 'a', 'k', 'e', 0};
+    response((const char *)fake_jpeg, 200);
+    http_blob_t blob = {0};
+    net_result_t result = http_transport_get("http://backend:8088/image/abc123.jpg", NULL, 65536, 100, &blob);
+    assert(result.error == ESP_OK && blob.size == 6 && blob.data);
+    assert(!has_authorization);
+    free(blob.data);
+}
+
 int main(void)
 {
     test_get_and_auth();
@@ -223,6 +275,8 @@ int main(void)
     test_rating();
     test_presence_report_payload();
     test_errors();
+    test_connection_reuse();
+    test_token_cleared_without_config();
     puts("transport: PASS");
     return 0;
 }

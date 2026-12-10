@@ -10,10 +10,15 @@ typedef struct {
     int buffer_size;
     esp_err_t (*crt_bundle_attach)(void *);
     bool disable_auto_redirect;
+    bool keep_alive_enable;
 } esp_http_client_config_t;
+#define HTTP_METHOD_GET 0
 #define HTTP_METHOD_POST 1
 esp_http_client_handle_t esp_http_client_init(const esp_http_client_config_t *);
+esp_err_t esp_http_client_set_url(esp_http_client_handle_t, const char *);
+esp_err_t esp_http_client_set_timeout_ms(esp_http_client_handle_t, int);
 esp_err_t esp_http_client_set_header(esp_http_client_handle_t, const char *, const char *);
+esp_err_t esp_http_client_delete_header(esp_http_client_handle_t, const char *);
 esp_err_t esp_http_client_open(esp_http_client_handle_t, int);
 int64_t esp_http_client_fetch_headers(esp_http_client_handle_t);
 int esp_http_client_get_status_code(esp_http_client_handle_t);
