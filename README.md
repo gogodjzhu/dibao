@@ -12,8 +12,7 @@
 
 ```text
 dibao/
-├── src/ lib/ data/www/ assets/       ESP32 固件（PlatformIO + ESP-IDF + LVGL）
-├── tools/ test/host/                 固件资源脚本、主机测试与构建检查
+├── framework/                        ESP32-S3 固件（PlatformIO + ESP-IDF + LVGL，唯一固件工程）
 ├── docs/firmware.md                  固件开发与验收
 └── backend/
     ├── cmd/server/                   server / proxy 唯一入口
@@ -48,7 +47,7 @@ make build
 
 ## 设备接入
 
-1. 烧录固件：`pio run --target upload`。
+1. 烧录固件：`cd framework && pio run --target upload`。
 2. 首次启动进入 AP 配网，热点名形如 `Dibao-XXXX`。
 3. 手机连接热点，打开 `http://192.168.4.1/`，配置 WiFi 和后端地址。
 4. 设备注册成功后屏幕显示 6 位配对码与二维码。
@@ -67,7 +66,7 @@ go test ./...
 CGO_ENABLED=1 go test -race ./...
 
 # 固件
-cd ..
+cd framework
 pio run
 CC=gcc python3 tools/run_host_tests.py --sanitize
 python3 tools/check_firmware.py

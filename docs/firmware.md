@@ -1,38 +1,41 @@
 # ESP32-S3 固件开发与验收
 
-固件从后端拉取内容和 320×240 JPEG，提供 WiFi 配网、设备注册、配对码/二维码绑定、BOOT 键轮播/评分。正式构建入口是 PlatformIO。
+固件从后端拉取内容和 320×240 JPEG，提供 WiFi 配网、设备注册、配对码/二维码绑定、BOOT 键轮播/评分。正式构建入口是 PlatformIO；唯一固件工程在 `framework/`。
 
 ## 构建与烧录
 
 ```sh
+cd framework
 pio run
 pio run --target upload          # 固件 + SPIFFS + 字体
 CC=gcc python3 tools/run_host_tests.py --sanitize
-python3 tools/check_firmware.py
+python3 tools/check_firmware.py   # 构建契约 + 层依赖规则守卫
 ```
 
 - PlatformIO Core 6.2.0，`espressif32 @ 6.13.0`（ESP-IDF 5.5.3），LVGL 9.6.0。
 - `partitions_s3.csv`：NVS `0x9000`，factory `0x10000`（1.75MiB），storage `0x1D0000`（256KiB），font `0x210000`（1.9375MiB）。
 - `build_spiffs.py` 打包 `data/www/`；`build_font.py` 烧录 `assets/fonts/cjk_subset.ttf`。
-- `sdkconfig.esp32s3` 是生成文件，禁止手改；`sdkconfig.defaults` 为基准。
+- `sdkconfig.esp32s3` 是生成文件，禁止手改；`sdkconfig.defaults` 为基准（改 defaults 后需删除生成物再构建）。
+- 控制台走 USB-Serial/JTAG（`/dev/ttyACM*`，115200），日志与 dev console 同口。
 - 若在未提交的 git 仓库中构建，ESP-IDF 的 git describe 可能失败；请确保仓库至少有一个提交，或在无 `.git` 的目录构建。
 
 ## 模块与所有权
 
 | 模块 | 职责 |
 | --- | --- |
-| `main.cpp` | 进入纯 C 控制器；启动失败显示错误页 |
-| `app_controller` / `app_state` | 链接状态机、内容状态机、配对轮询、评分/重试 |
-| `network_worker` | 唯一网络任务：注册、me、配对轮询/刷新、next、stocks、rating、health |
-| `backend_client` / `content` / `stock_snapshot` | 设备 API、Bearer 头、JSON 内容模型、独立行情快照 |
-| `http_transport` | 有界 GET/POST，TLS 证书包，禁止自动重定向 |
-| `http_server` | 配网门户、状态 API、WiFi 扫描、服务器测试 |
-| `wifi` | STA/APSTA、动态热点名 `Dibao-XXXX`、运行时应用凭证、扫描 |
-| `display_driver` / `content_view` / `jpeg_decoder` | ST7789、图片+标题合成、逐行输出 |
-| `banner` / `ui_animation` / `cjk_font` | LVGL 页面、行情/标题、配对二维码、中文 TTF |
-| `app_config` / `nvs_manager` | schema 2 配置、原子保存、降级状态、变更序号 |
+| `main.cpp` | 进入 `app_core`；启动失败显示错误页 |
+| `app_core` | 组合根：装配与启动顺序，无业务判断 |
+| `kernel`（event_bus / state_store） | 类型化事件总线、单写者状态仓库（seqlock 快照） |
+| `link_svc` / `content_svc` / `market_svc` / `focus_svc` | 领域服务：链接、内容轮播/评分、行情、久坐提醒；互不 include，域间只经事件 |
+| `net_broker` / `net_pool` / `net_api` | 端点单飞请求代理、唯一网络任务（五级车道）、按域类型化 API |
+| `http_transport` | 有界 GET/POST，连接复用（keep-alive），TLS 证书包，禁止自动重定向；`probe` 供诊断一次性探测 |
+| `media` | 独立解码任务，PSRAM 双缓冲整帧，完成后发帧就绪事件 |
+| `ui_shell` / `banner_view` / `display_port` | LVGL 单一合成器、行情/标题部件、唯一写屏出口 |
+| `portal` / `dev_console` | 配网门户（命令进总线、状态读快照）、串口控制台 |
+| `ble_presence` / `sit_reminder` | BLE 被动扫描（IRK 解析 RPA）、久坐提醒状态段 |
+| `sys`（config / time / restart_guard / metrics / sys_wifi） | 配置服务、SNTP、失败重启守卫、周期指标、WiFi 适配 |
 
-`app_controller` 独占 LVGL、字体、解码和屏幕；网络结果通过队列移交，UI 渲染/丢弃后释放。图片下载不携带设备令牌。
+`display_port` 是唯一写屏出口；UI 任务只做指针交换与部件刷新，解码在网络/媒体任务完成后经事件移交。图片下载不携带设备令牌。
 
 ## 配置 schema 2
 

@@ -19,3 +19,6 @@ backend/config.proxy.debug*.yaml
 backend/config.proxy.e2e*.yaml
 backend/config.proxy.final.yaml
 backend/config.proxy.local.yaml
+
+# 本地 OpenCode skill（个人部署手册，不入库）
+.opencode/skill/
