@@ -1,0 +1,60 @@
+{
+  "name": "dibao (Go 1.22 + Node 22 + ESP32/PlatformIO)",
+
+  // 基础镜像用官方通用 devcontainer 镜像（多架构，自带 vscode 用户、sudo、git
+  // 等）。它比各语言镜像更新、apt 源干净；语言运行时统一用 feature 装。
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+
+  "features": {
+    // Go 1.22，与 backend/go.mod、backend/Dockerfile 的 golang:1.22 对齐。
+    "ghcr.io/devcontainers/features/go:1": { "version": "1.22" },
+    // 前端 backend/web（Vite + React + Ant Design）用 Node 22。
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    // 固件（ESP-IDF/PlatformIO）与 framework/tools 脚本共用系统 Python 3.11；
+    // 不安装 pipx 工具集，保持镜像精简。
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "os-provided",
+      "installTools": false
+    },
+    // 需要构建 backend/Dockerfile 的部署镜像时，直接复用宿主 Docker（socket 透传）。
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+  },
+
+  // 串口：不对宿主做任何路径/目录映射，保持干净可移植。
+  //   --device-cgroup-rule 只按字符设备主设备号放行权限：
+  //     c 166:* -> /dev/ttyACM*  ESP32-S3 内置 USB-Serial/JTAG（本板控制台/烧录口）
+  //     c 188:* -> /dev/ttyUSB*  CP210x / CH340 等 USB 转串口
+  //   节点由 postStartCommand 的 attach-serial.sh 读取 /sys 现场 mknod 创建，
+  //   换口/换机器/没插板子都不影响容器启动。
+  "runArgs": [
+    "--device-cgroup-rule=c 166:* rmw",
+    "--device-cgroup-rule=c 188:* rmw",
+    "--group-add=dialout"
+  ],
+
+  "containerEnv": {
+    "PLATFORMIO_CORE_DIR": "/home/vscode/.platformio"
+  },
+  "remoteEnv": {
+    "PATH": "/home/vscode/.local/bin:/home/vscode/.platformio/penv/bin:${containerEnv:PATH}"
+  },
+
+  // PlatformIO Core 只需初始化一次；串口节点每次容器启动按 /sys 重建。
+  "postCreateCommand": "bash .devcontainer/init.sh",
+  "postStartCommand": "bash .devcontainer/attach-serial.sh",
+
+  "remoteUser": "vscode",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "golang.go",
+        "ms-python.python",
+        "ms-vscode.cpptools",
+        "platformio.platformio-ide",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode"
+      ]
+    }
+  }
+}
