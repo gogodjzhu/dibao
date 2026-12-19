@@ -25,10 +25,11 @@ dibao/
 
 ## 开发环境（devcontainer）
 
-仓库自带 `.devcontainer/`：在 VS Code 里执行 **Reopen in Container** 即可获得
-Go 1.22 + Node 22 + Python + PlatformIO 6.2.0 的完整环境。固件用的 ESP32 串口
-在容器内按需动态创建，不映射宿主目录，换口/换机器都无需改配置。组成与串口方案
-详见 [`.devcontainer/README.md`](.devcontainer/README.md)。
+仓库自带 `.devcontainer/`：在 VS Code 里打开 `dibao.code-workspace` 后执行
+**Reopen in Container**，即可获得 Go 1.22 + Node 22 + Python + PlatformIO 6.2.0
+的完整环境。固件用的 ESP32 串口在容器内按需动态创建，不映射宿主目录。用工作区
+文件打开，是为了让 PlatformIO 插件识别 `framework/` 子目录里的固件工程。组成与
+串口方案详见 [`.devcontainer/README.md`](.devcontainer/README.md)。
 
 ## 快速启动（本地）
 
