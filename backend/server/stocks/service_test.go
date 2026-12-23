@@ -57,7 +57,7 @@ func newDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&models.UserStock{}); err != nil {
+	if err := db.AutoMigrate(&models.DeviceStock{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
@@ -70,11 +70,11 @@ func setup(t *testing.T, p *fakeProvider) (*Service, *gorm.DB) {
 	return svc, db
 }
 
-func TestSnapshotForKeepsWatchlistOrder(t *testing.T) {
+func TestSnapshotForDeviceKeepsWatchlistOrder(t *testing.T) {
 	db := newDB(t)
-	_ = db.Create(&models.UserStock{UserID: 1, Code: "sh600519", Name: "贵州茅台", Alias: "茅台"}).Error
-	_ = db.Create(&models.UserStock{UserID: 1, Code: "hk00700", Name: "腾讯控股"}).Error
-	_ = db.Create(&models.UserStock{UserID: 2, Code: "sz000001", Name: "平安银行"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: "sh600519", Name: "贵州茅台", Alias: "茅台"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: "hk00700", Name: "腾讯控股"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-2", Code: "sz000001", Name: "平安银行"}).Error
 
 	p := &fakeProvider{quotes: map[string]quote.Quote{
 		"sh600519": {Code: "sh600519", Name: "贵州茅台", ChangePct: 1.2},
@@ -84,9 +84,9 @@ func TestSnapshotForKeepsWatchlistOrder(t *testing.T) {
 	svc := New(p, watchlist.New(db, p), 60)
 	svc.refresh()
 
-	got, err := svc.SnapshotFor(context.Background(), 1)
+	got, err := svc.SnapshotForDevice(context.Background(), "dev-1", 0)
 	if err != nil {
-		t.Fatalf("SnapshotFor: %v", err)
+		t.Fatalf("SnapshotForDevice: %v", err)
 	}
 	if got.RefreshSeconds != 60 || got.WatchCount != 2 || len(got.Stocks) != 2 {
 		t.Fatalf("unexpected snapshot: %+v", got)
@@ -98,9 +98,9 @@ func TestSnapshotForKeepsWatchlistOrder(t *testing.T) {
 		t.Fatalf("alias must be carried into device quotes: %+v", got.Stocks)
 	}
 
-	other, _ := svc.SnapshotFor(context.Background(), 2)
+	other, _ := svc.SnapshotForDevice(context.Background(), "dev-2", 0)
 	if other.WatchCount != 1 || len(other.Stocks) != 1 || other.Stocks[0].Code != "sz000001" {
-		t.Fatalf("tenant isolation failed: %+v", other)
+		t.Fatalf("device isolation failed: %+v", other)
 	}
 }
 
@@ -109,13 +109,13 @@ func TestDeviceSnapshotRotates(t *testing.T) {
 	p := &fakeProvider{quotes: map[string]quote.Quote{}}
 	for i := 0; i < 25; i++ {
 		code := fmt.Sprintf("sh%06d", 600000+i)
-		_ = db.Create(&models.UserStock{UserID: 1, Code: code, Name: fmt.Sprintf("S%d", i)}).Error
+		_ = db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: code, Name: fmt.Sprintf("S%d", i)}).Error
 		p.quotes[code] = quote.Quote{Code: code, Name: fmt.Sprintf("S%d", i), ChangePct: 1}
 	}
 	svc := New(p, watchlist.New(db, p), 30)
 	svc.refresh()
 
-	first, err := svc.SnapshotForDevice(context.Background(), 1, "dev", MaxDeviceStocks)
+	first, err := svc.SnapshotForDevice(context.Background(), "dev-1", MaxDeviceStocks)
 	if err != nil {
 		t.Fatalf("first window: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestDeviceSnapshotRotates(t *testing.T) {
 		t.Fatalf("first window should start at first stock, got %+v", first.Stocks[0])
 	}
 
-	second, _ := svc.SnapshotForDevice(context.Background(), 1, "dev", MaxDeviceStocks)
+	second, _ := svc.SnapshotForDevice(context.Background(), "dev-1", MaxDeviceStocks)
 	if len(second.Stocks) != MaxDeviceStocks || second.Stocks[0].Code != "sh600020" {
 		t.Fatalf("second window should start at stock 20, got %+v", second.Stocks[0])
 	}
@@ -134,15 +134,15 @@ func TestDeviceSnapshotRotates(t *testing.T) {
 		t.Fatalf("second window should wrap to first stock at index 5, got %+v", second.Stocks[5])
 	}
 
-	third, _ := svc.SnapshotForDevice(context.Background(), 1, "dev", MaxDeviceStocks)
+	third, _ := svc.SnapshotForDevice(context.Background(), "dev-1", MaxDeviceStocks)
 	if third.Stocks[0].Code != "sh600015" {
 		t.Fatalf("third window should start at stock 15, got %+v", third.Stocks[0])
 	}
 
 	// 另一台设备从自己的起点开始，不受第一台影响。
-	other, _ := svc.SnapshotForDevice(context.Background(), 1, "dev-2", MaxDeviceStocks)
-	if other.Stocks[0].Code != "sh600000" {
-		t.Fatalf("other device must start at beginning, got %+v", other.Stocks[0])
+	other, _ := svc.SnapshotForDevice(context.Background(), "dev-2", MaxDeviceStocks)
+	if len(other.Stocks) != 0 || other.WatchCount != 0 {
+		t.Fatalf("other device has no watchlist, got %+v", other)
 	}
 }
 
@@ -151,10 +151,10 @@ func TestRefreshKeepsOldQuotesOnError(t *testing.T) {
 		"sh600519": {Code: "sh600519", Name: "贵州茅台", ChangePct: 1.2},
 	}}
 	svc, db := setup(t, p)
-	_ = db.Create(&models.UserStock{UserID: 1, Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: "sh600519", Name: "贵州茅台"}).Error
 
 	svc.refresh()
-	got, _ := svc.SnapshotFor(context.Background(), 1)
+	got, _ := svc.SnapshotForDevice(context.Background(), "dev-1", 0)
 	if len(got.Stocks) != 1 || got.Stocks[0].ChangePct != 1.2 {
 		t.Fatalf("unexpected initial snapshot: %+v", got)
 	}
@@ -162,7 +162,7 @@ func TestRefreshKeepsOldQuotesOnError(t *testing.T) {
 	// 上游整体失败：保留上一份缓存
 	p.err = quote.ErrUpstream
 	svc.refresh()
-	got, _ = svc.SnapshotFor(context.Background(), 1)
+	got, _ = svc.SnapshotForDevice(context.Background(), "dev-1", 0)
 	if len(got.Stocks) != 1 || got.Stocks[0].ChangePct != 1.2 {
 		t.Fatalf("cache must survive provider failure: %+v", got)
 	}
@@ -171,19 +171,19 @@ func TestRefreshKeepsOldQuotesOnError(t *testing.T) {
 	p.err = nil
 	p.quotes = map[string]quote.Quote{}
 	svc.refresh()
-	got, _ = svc.SnapshotFor(context.Background(), 1)
+	got, _ = svc.SnapshotForDevice(context.Background(), "dev-1", 0)
 	if len(got.Stocks) != 1 || got.Stocks[0].ChangePct != 1.2 {
 		t.Fatalf("missing quote must keep old value: %+v", got)
 	}
 }
 
-func TestSnapshotForEmptyWatchlist(t *testing.T) {
+func TestSnapshotForDeviceEmptyWatchlist(t *testing.T) {
 	p := &fakeProvider{}
 	svc, _ := setup(t, p)
 
-	got, err := svc.SnapshotFor(context.Background(), 99)
+	got, err := svc.SnapshotForDevice(context.Background(), "dev-none", 0)
 	if err != nil {
-		t.Fatalf("SnapshotFor: %v", err)
+		t.Fatalf("SnapshotForDevice: %v", err)
 	}
 	if got.WatchCount != 0 || got.Stocks == nil || len(got.Stocks) != 0 {
 		t.Fatalf("expected empty non-nil stocks, got %+v", got)
@@ -198,10 +198,10 @@ func TestSnapshotForEmptyWatchlist(t *testing.T) {
 func TestPutQuoteIsImmediatelyVisible(t *testing.T) {
 	p := &fakeProvider{}
 	svc, db := setup(t, p)
-	_ = db.Create(&models.UserStock{UserID: 1, Code: "usAAPL", Name: "苹果"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: "usAAPL", Name: "苹果"}).Error
 
 	svc.PutQuote(quote.Quote{Code: "usAAPL", Name: "苹果", ChangePct: 3.1})
-	got, _ := svc.SnapshotFor(context.Background(), 1)
+	got, _ := svc.SnapshotForDevice(context.Background(), "dev-1", 0)
 	if len(got.Stocks) != 1 || got.Stocks[0].ChangePct != 3.1 {
 		t.Fatalf("PutQuote not visible: %+v", got)
 	}
@@ -230,9 +230,9 @@ func TestRefreshIntervalFallback(t *testing.T) {
 func TestRefreshProviderErrorIsNotFatal(t *testing.T) {
 	p := &fakeProvider{err: errors.New("boom")}
 	svc, db := setup(t, p)
-	_ = db.Create(&models.UserStock{UserID: 1, Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: "sh600519", Name: "贵州茅台"}).Error
 	svc.refresh() // 不应 panic，也不应写入任何行情
-	got, _ := svc.SnapshotFor(context.Background(), 1)
+	got, _ := svc.SnapshotForDevice(context.Background(), "dev-1", 0)
 	if got.WatchCount != 1 || len(got.Stocks) != 0 {
 		t.Fatalf("unexpected snapshot after provider error: %+v", got)
 	}

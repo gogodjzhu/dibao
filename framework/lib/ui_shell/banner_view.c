@@ -58,8 +58,8 @@
 #define BANNER_STOCK_FONT_PX 14
 #define BANNER_STOCK_NAME_MAX 64
 #define BANNER_TEXT_MAX      512
-#define BANNER_STOCK_UP      0x07E0   /* 绿涨 */
-#define BANNER_STOCK_DOWN    0xF800   /* 红跌 */
+#define BANNER_STOCK_GREEN   0x07E0   /* 涨/跌可互换的两种原色 */
+#define BANNER_STOCK_RED     0xF800
 #define BANNER_STOCK_FLAT    0xFFFF
 
 #define BANNER_PSRAM_RESERVE  (64 * 1024)
@@ -308,10 +308,13 @@ static void format_change(int32_t bp, char *out, size_t size)
     snprintf(out, size, "%s%u.%02u%%", sign, (unsigned)(value / 100), (unsigned)(value % 100));
 }
 
+/* 涨跌配色开关：默认绿涨红跌；red_up 时红涨绿跌（A 股习惯） */
+static bool s_red_up = false;
+
 static uint16_t stock_color(int32_t bp)
 {
-    if (bp > 0) return BANNER_STOCK_UP;
-    if (bp < 0) return BANNER_STOCK_DOWN;
+    if (bp > 0) return s_red_up ? BANNER_STOCK_RED : BANNER_STOCK_GREEN;
+    if (bp < 0) return s_red_up ? BANNER_STOCK_GREEN : BANNER_STOCK_RED;
     return BANNER_STOCK_FLAT;
 }
 
@@ -903,7 +906,7 @@ void banner_view_prepare(lv_obj_t *parent, const banner_content_t *content,
     /* 背景底图：从当前内容帧一次性捕获（叠加深色半透明）；
      * 无帧时回退纯色，对应旧 paint_solid 语义（0x203040 → RGB565） */
     if (frame) {
-        /* banner 贴屏幕底边对齐；评分条出现时以 z 序直接盖在 banner 上 */
+        /* banner 贴屏幕底边对齐；评价条出现时以 z 序直接盖在 banner 上 */
         const int frame_y0 = TFT_HEIGHT - s_banner_h;
         for (int y = 0; y < s_banner_h; y++) {
             const uint16_t *src = &frame[(frame_y0 + y) * TFT_WIDTH];
@@ -968,5 +971,16 @@ void banner_view_set_stocks(const stock_snapshot_t *stocks)
         memcpy(s_stocks_pending->quotes, stocks->quotes,
                sizeof(stock_quote_t) * (size_t)count);
     }
+    s_stocks_pending_valid = true;
+}
+
+void banner_view_set_red_up(bool red_up)
+{
+    if (s_red_up == red_up) return;
+    s_red_up = red_up;
+    if (!s_active || !s_stocks_applied || !s_stocks_pending) return;
+    /* 配色变化需要重排左栏：把已生效快照重新入队，
+     * 在两栏静止的窗口走全量排版（颜色差异足以触发重排）。 */
+    memcpy(s_stocks_pending, s_stocks_applied, sizeof(stock_snapshot_t));
     s_stocks_pending_valid = true;
 }

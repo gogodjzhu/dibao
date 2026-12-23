@@ -273,13 +273,14 @@ func (s *Server) devicePairingRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 type nextItemResponse struct {
-	ItemID      uint   `json:"item_id"`
-	Title       string `json:"title"`
-	ImageURL    string `json:"image_url"`
-	Source      string `json:"source"`
-	PublishedAt string `json:"published_at"`
-	AgeSec      int64  `json:"age_sec"`
-	OpenCount   int    `json:"open_count"`
+	ItemID       uint   `json:"item_id"`
+	Title        string `json:"title"`
+	ImageURL     string `json:"image_url"`
+	Source       string `json:"source"`
+	PublishedAt  string `json:"published_at"`
+	AgeSec       int64  `json:"age_sec"`
+	OpenCount    int    `json:"open_count"`
+	ConfigVersion uint64 `json:"config_version"`
 }
 
 const pickItemSelect = `
@@ -433,6 +434,7 @@ func (s *Server) deviceNext(w http.ResponseWriter, r *http.Request) {
 		ItemID: item.ID, Title: title, ImageURL: absoluteURL(r, imagePath), Source: name,
 		PublishedAt: pub.Local().Format("2006-01-02 15:04"),
 		AgeSec:      int64(now.Sub(pub).Seconds()), OpenCount: openCount,
+		ConfigVersion: deviceConfigVersion(s.DB, device.DeviceID),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -450,49 +452,6 @@ func recordDeviceView(db *gorm.DB, deviceID string, itemID uint, now time.Time) 
 	if err != nil {
 		log.Printf("[exposure] 记录展示失败 device=%s item=%d: %v", deviceID, itemID, err)
 	}
-}
-
-type deviceRatingRequest struct {
-	ItemID uint  `json:"item_id"`
-	Rating uint8 `json:"rating"`
-}
-
-func (s *Server) deviceRating(w http.ResponseWriter, r *http.Request) {
-	device, err := s.authenticateDevice(r, false)
-	if err != nil {
-		s.writeDeviceAuthError(w, err)
-		return
-	}
-	var req deviceRatingRequest
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-	if req.ItemID == 0 || req.Rating < 1 || req.Rating > 5 {
-		writeError(w, http.StatusBadRequest, "invalid_rating", "评分必须为 1~5，条目 ID 不能为空")
-		return
-	}
-	var count int64
-	s.DB.Model(&models.Subscription{}).
-		Joins("JOIN items ON items.source_id = subscriptions.source_id").
-		Where("subscriptions.user_id = ? AND items.id = ?", *device.UserID, req.ItemID).
-		Count(&count)
-	if count == 0 {
-		writeError(w, http.StatusNotFound, "item_not_found", "条目不存在")
-		return
-	}
-	err = s.DB.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "item_id"}, {Name: "device_id"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"rating": req.Rating, "updated_at": time.Now(),
-		}),
-	}).Create(&models.ItemRating{
-		ItemID: req.ItemID, DeviceID: device.DeviceID, Rating: req.Rating, CreatedAt: time.Now(),
-	}).Error
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"item_id": req.ItemID, "rating": req.Rating, "device_id": device.DeviceID})
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
@@ -517,12 +476,7 @@ func (s *Server) nfcRedirect(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var count int64
-	s.DB.Model(&models.Subscription{}).Where("user_id = ? AND source_id = ?", *device.UserID, item.SourceID).Count(&count)
-	if count == 0 {
-		http.NotFound(w, r)
-		return
-	}
+	// 不查池子、评价与订阅存在性：碰屏就是打开此刻显示的条目。
 	http.Redirect(w, r, item.URL, http.StatusFound)
 	recordNFCOpen(s.DB, device.DeviceID, item.ID, time.Now())
 }

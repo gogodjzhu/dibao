@@ -54,6 +54,12 @@ bool content_item_parse(const char *json, content_item_t *out)
             && copy_field(root, "image_url", item.image_url, sizeof(item.image_url))
             && (!item.image_url[0] || config_model_http_url(item.image_url));
         if (valid) parse_freshness(root, &item);
+        /* 配置版本为可选字段：缺失按 0，不触发同步发现。 */
+        const cJSON *cv = cJSON_GetObjectItemCaseSensitive(root, "config_version");
+        if (valid && cJSON_IsNumber(cv) && isfinite(cv->valuedouble) && cv->valuedouble >= 0
+            && cv->valuedouble <= UINT32_MAX) {
+            item.config_version = (uint32_t)cv->valuedouble;
+        }
     }
     cJSON_Delete(root);
     if (valid) *out = item;

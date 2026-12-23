@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -132,6 +133,7 @@ func (s *Server) getUserSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"translation_display": settings.TranslationDisplay,
 		"translation_enabled": global.TranslationEnabled,
+		"edition_size":        settings.EditionSize,
 	})
 }
 
@@ -139,11 +141,18 @@ func (s *Server) updateUserSettings(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFrom(r)
 	var req struct {
 		TranslationDisplay *bool `json:"translation_display"`
+		// EditionSize 是今日邸报单批条数，只允许 10/20/30，次日定版生效。
+		EditionSize *int `json:"edition_size"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if _, err := database.UpdateUserSettings(s.DB, user.ID, database.UserPatch{TranslationDisplay: req.TranslationDisplay}); err != nil {
+	patch := database.UserPatch{TranslationDisplay: req.TranslationDisplay, EditionSize: req.EditionSize}
+	if _, err := database.UpdateUserSettings(s.DB, user.ID, patch); err != nil {
+		if errors.Is(err, database.ErrInvalidSettings) {
+			writeError(w, http.StatusBadRequest, "invalid_settings", "设置不合法：定版条数只允许 10/20/30")
+			return
+		}
 		internalError(w, err)
 		return
 	}

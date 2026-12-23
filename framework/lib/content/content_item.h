@@ -20,6 +20,9 @@ typedef struct {
     bool    freshness_known;
     int64_t age_sec;    /* 已发布秒数，>= 0；缺失按 0（最新） */
     uint8_t open_count; /* NFC 打开次数，缺失按 0 */
+    /* 服务端设备配置版本：next 响应携带，内容服务据此发现整包变化；
+     * 0 表示字段缺失（无配置行），不触发发现。 */
+    uint32_t config_version;
 } content_item_t;
 
 /* 解析失败不改变调用方已有内容。行情由独立的 stock_snapshot 接口维护，

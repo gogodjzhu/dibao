@@ -150,7 +150,8 @@ func applyFetch(s *Service, tx *gorm.DB, job models.FetchJob, proxyID string, no
 			if path != "" {
 				imageKey = newImageKey()
 			}
-			row := models.Item{SourceID: job.FeedID, Title: item.Title, URL: item.URL, PublishedAt: published, ImagePath: path, ImageKey: imageKey}
+			// 正文 v1：占位内容（内容详情: 原始链接），真实抓取/翻译管线上线后覆盖。
+		row := models.Item{SourceID: job.FeedID, Title: item.Title, URL: item.URL, PublishedAt: published, ImagePath: path, ImageKey: imageKey, Content: "内容详情: " + item.URL}
 			res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 			if res.Error != nil {
 				return inserted, res.Error

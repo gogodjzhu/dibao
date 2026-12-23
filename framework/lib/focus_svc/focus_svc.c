@@ -1,8 +1,11 @@
 /* 在场专注服务实现：BLE 在场信号 → 久坐状态机 → 心跳上报 + 提醒横幅。
  * 心跳只有一个 status 字段；配对命令回执借道心跳顺带上报。
+ * 久坐启停与阈值来自设备配置整包（device_config，服务端权威）；
+ * 离场判定秒数与 RSSI 阈值保持设备本地，不随租户迁移。
  * BLE 与存储全部经 env 注入；跨域只在绑定/解绑事件上联动。 */
 #include "focus_svc.h"
 #include "config_service.h"
+#include "device_config.h"
 #include "event_bus.h"
 #include "kernel.h"
 #include "link_svc.h"
@@ -68,6 +71,9 @@ static void publish(void)
 
 /* ---------- 本地清除（解绑/重置时） ---------- */
 
+/* 前置声明：clear_local 先于定义使用（复位后立即重应用设备配置） */
+static void apply_device_config(uint64_t now);
+
 static void clear_local(void)
 {
     /* 设备被解绑或令牌失效时，上一用户的手机 IRK 与策略不留给下一个租户 */
@@ -76,9 +82,12 @@ static void clear_local(void)
     s_env.ble_clear();
     s_env.store_reset();
 
+    /* 状态机回到存储默认；启停/阈值回到设备配置——同一事件里
+     * config_sync 先复位整包（订阅顺序=初始化顺序，由组合根保证）。 */
     sit_config_t config;
     s_env.store_get_config(&config);
     sit_reminder_init(&s_sit, &config, (int64_t)kernel_now());
+    apply_device_config(kernel_now());
     s.was_enrolled = false;
     s.was_present = false;
     s.enroll_in_progress = false;
@@ -104,18 +113,21 @@ static bool ensure_ble_ready(void)
 
 /* ---------- 配置应用 ---------- */
 
-static void apply_config(const focus_settings_t *settings, uint64_t now)
+/* 服务端设备配置整包 → 久坐状态机：启停与阈值取 focus 组；
+ * 离场判定/RSSI 阈值保留 sit_reminder_store 的本地值。 */
+static void apply_device_config(uint64_t now)
 {
-    sit_config_t config = {
-        .enabled = settings->enabled,
-        .sit_minutes = settings->sit_minutes,
-        .away_timeout_sec = settings->away_timeout_seconds,
-        .rssi_threshold = settings->rssi_threshold,
-    };
+    device_cfg_t cfg;
+    device_config_get(&cfg);
+    sit_config_t config;
+    s_env.store_get_config(&config);
+    config.enabled = cfg.focus.enabled;
+    config.sit_minutes = cfg.focus.sit_minutes;
     s_env.store_set_config(&config);
     sit_reminder_set_config(&s_sit, &config, (int64_t)now);
-    ESP_LOGI(TAG, "久坐策略生效：阈值 %u 分钟，离场判定 %u 秒，RSSI %d dBm",
-             config.sit_minutes, config.away_timeout_sec, (int)config.rssi_threshold);
+    ESP_LOGI(TAG, "久坐策略生效：阈值 %u 分钟（enabled=%d），离场判定 %u 秒，RSSI %d dBm",
+             (unsigned)config.sit_minutes, config.enabled,
+             (unsigned)config.away_timeout_sec, (int)config.rssi_threshold);
     if (config.enabled) {
         if (ensure_ble_ready()) s_env.ble_scan(true);
     } else if (s.ble_ready) {
@@ -134,7 +146,8 @@ static void on_config_result(void *ctx, net_ep_t ep, const void *resp, net_statu
         return;
     }
     const focus_config_resp_t *config = resp;
-    apply_config(&config->settings, now);
+    /* 策略参数已移至设备配置整包（config_sync/EVT_DEVICE_CONFIG）：
+     * 本端点只承载配对命令（enroll/clear）。 */
 
     if (config->clear_pairing) {
         s_env.ble_clear();
@@ -285,6 +298,10 @@ static void on_event(const event_t *event, void *ctx)
     case EVT_CMD_BLE_ENROLL:
         if (ensure_ble_ready()) s_env.ble_enroll(FOCUS_ENROLL_WINDOW_MS);
         break;
+    case EVT_DEVICE_CONFIG:
+        /* 服务端整包应用完成：启停/阈值即时生效 */
+        apply_device_config(now);
+        break;
     case EVT_LINK_BOUND:
         /* 绑定即恢复“未清除”语义；策略开启时恢复扫描，心跳等一个判定期再发 */
         s.unbound_cleared = false;
@@ -351,6 +368,8 @@ void focus_svc_init(void)
     sit_config_t config;
     s_env.store_get_config(&config);
     sit_reminder_init(&s_sit, &config, (int64_t)kernel_now());
+    /* 服务端整包（或内置默认）立即生效：启停/阈值不依赖首拉成功 */
+    apply_device_config(kernel_now());
 
     s.unbound_cleared = !link_bound();
     s.config_retry_at = 0;
@@ -361,6 +380,7 @@ void focus_svc_init(void)
     broker_set_handler(NET_EP_PRESENCE_CONFIG, on_config_result, NULL);
     broker_set_handler(NET_EP_PRESENCE_REPORT, on_report_result, NULL);
     event_subscribe((1u << EVT_CMD_BLE_ENROLL) | (1u << EVT_LINK_BOUND)
-                    | (1u << EVT_LINK_RESET) | (1u << EVT_FORBIDDEN), on_event, NULL);
+                    | (1u << EVT_LINK_RESET) | (1u << EVT_FORBIDDEN)
+                    | (1u << EVT_DEVICE_CONFIG), on_event, NULL);
     kernel_timer_every(500, tick, NULL);
 }

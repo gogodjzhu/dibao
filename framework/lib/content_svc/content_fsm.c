@@ -37,7 +37,8 @@ app_action_t app_state_button(app_state_t *state, int64_t timestamp_ms)
     } else if (state->view == APP_RATING && timestamp_ms >= state->last_rating_click + 200) {
         state->last_rating_click = timestamp_ms;
         state->rating_deadline = timestamp_ms + RATING_IDLE_MS;
-        state->rating = (state->rating + 1) % 6;
+        /* 三元评价循环：0=未选，1=赞，2=中立，3=踩 */
+        state->rating = (state->rating + 1) % 4;
         return APP_ACTION_RATING;
     }
     return APP_ACTION_NONE;

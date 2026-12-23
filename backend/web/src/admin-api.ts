@@ -14,7 +14,7 @@ export interface AdminCounts {
   subscriptions: number;
   items: number;
   items_today: number;
-  ratings: number;
+  reactions: number;
   nfc_opens: number;
 }
 

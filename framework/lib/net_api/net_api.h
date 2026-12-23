@@ -8,7 +8,6 @@
 #include "config_model.h"
 #include "content_item.h"
 #include "http_transport.h"
-#include "sit_reminder.h"
 #include "stock_snapshot.h"
 
 #include <stdbool.h>
@@ -26,16 +25,18 @@ typedef enum {
     NET_EP_PAIRING_REFRESH,
     NET_EP_NEXT,
     NET_EP_IMAGE,
-    NET_EP_RATE,
+    NET_EP_REACTION,
     NET_EP_STOCKS,
     NET_EP_HEALTH,
+    NET_EP_CONFIG,
+    NET_EP_CONFIG_ACK,
     NET_EP_PRESENCE_CONFIG,
     NET_EP_PRESENCE_REPORT,
     NET_EP_COUNT
 } net_ep_t;
 
 /* ---------- 车道（数字越小优先级越高） ----------
- * 交互（评分/配对刷新）> 链接 > 内容 > 图片 > 轮询：
+ * 交互（评价/配对刷新）> 链接（注册/配置整包）> 内容 > 图片 > 轮询：
  * 慢速图片下载永不允许拖住用户按键触发的请求。 */
 typedef enum {
     NET_LANE_INTERACTIVE = 0,
@@ -91,32 +92,41 @@ typedef struct {
 
 net_result_t content_api_next(const app_config_t *config, content_item_t *out);
 net_result_t content_api_image(const app_config_t *config, const char *url, content_image_resp_t *out);
-net_result_t content_api_rate(const app_config_t *config, uint32_t item_id, int rating);
+/* 三元评价：value 为 "like" / "neutral" / "dislike" */
+net_result_t content_api_reaction(const app_config_t *config, uint32_t item_id, const char *value);
 content_next_kind_t content_api_classify(const net_result_t *result);
 
 /* ---------- 行情域（market_api.c） ---------- */
 net_result_t market_api_stocks(const app_config_t *config, stock_snapshot_t *out);
 
+/* ---------- 配置域（config_api.c） ----------
+ * 整包原文透传给 device_config 解析，API 层不解释字段。 */
+#define CONFIG_BODY_MAX 512
+
+typedef struct {
+    char body[CONFIG_BODY_MAX];   /* /v1/device/config 响应原文，NUL 结尾 */
+} config_resp_t;
+
+typedef struct {
+    uint32_t version;
+} config_ack_req_t;
+
+net_result_t config_api_get(const app_config_t *config, config_resp_t *out);
+net_result_t config_api_ack(const app_config_t *config, uint32_t version);
+
 /* ---------- 在场域（focus_api.c） ----------
  * 心跳只携带当前在场状态，服务端按心跳时刻自行切段统计；
- * 配对命令（enroll/clear）的回执借道心跳包顺带上报。 */
+ * 配对命令（enroll/clear）的回执借道心跳包顺带上报。
+ * 久坐阈值等策略参数由设备配置整包（device_config）下发，本域只承载配对命令。 */
 #define FOCUS_ENROLL_NONCE_MAX 40
 #define FOCUS_TIME_MAX 32
 
 typedef struct {
-    bool     enabled;
-    uint16_t sit_minutes;
-    uint16_t away_timeout_seconds;
-    int8_t   rssi_threshold;
-} focus_settings_t;
-
-typedef struct {
-    focus_settings_t settings;
-    bool enroll_requested;
-    char enroll_nonce[FOCUS_ENROLL_NONCE_MAX];
-    char enroll_expires_at[FOCUS_TIME_MAX];
-    bool clear_pairing;
-    char server_time[FOCUS_TIME_MAX];
+    bool     enroll_requested;
+    char     enroll_nonce[FOCUS_ENROLL_NONCE_MAX];
+    char     enroll_expires_at[FOCUS_TIME_MAX];
+    bool     clear_pairing;
+    char     server_time[FOCUS_TIME_MAX];
 } focus_config_resp_t;
 
 typedef struct {

@@ -16,9 +16,16 @@ static const char *TAG = "DISP";
 
 static uint8_t s_buf_fallback[BUF_SIZE];
 static display_port_stats_t s_stats;
+/* 夜间熄屏：熄屏期间 flush 直接丢弃，屏上保持最后内容 */
+static bool s_screen_off;
 
 static void flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
 {
+    /* 熄屏期间丢弃渲染（同任务写开关，无竞态）；唤醒后 UI 全量重建 */
+    if (s_screen_off) {
+        lv_display_flush_ready(display);
+        return;
+    }
     int64_t started = esp_timer_get_time();
     esp_err_t err = display_driver_write(area->x1, area->y1,
         area->x2 - area->x1 + 1, area->y2 - area->y1 + 1, (const uint16_t *)pixels);
@@ -61,6 +68,24 @@ esp_err_t display_port_init(bool flip_180)
 void display_port_stats(display_port_stats_t *out)
 {
     if (out) *out = s_stats;
+}
+
+void display_port_set_screen_off(bool off)
+{
+    if (off == s_screen_off) return;
+    s_screen_off = off;
+    if (off) {
+        if (display_driver_sleep() == ESP_OK) ESP_LOGI(TAG, "夜间熄屏：屏幕进入睡眠");
+        else ESP_LOGW(TAG, "夜间熄屏失败");
+    } else {
+        if (display_driver_wake() == ESP_OK) ESP_LOGI(TAG, "夜间结束：屏幕唤醒");
+        else ESP_LOGW(TAG, "屏幕唤醒失败");
+    }
+}
+
+bool display_port_screen_off(void)
+{
+    return s_screen_off;
 }
 
 void display_port_stats_reset(void)

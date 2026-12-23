@@ -186,15 +186,42 @@ static void test_stocks(void)
     assert(!strcmp(snapshot.quotes[0].alias, "大盘"));
 }
 
-static void test_rating(void)
+static void test_reaction(void)
 {
     app_config_t cfg = config();
     response("{}", 200);
-    assert(content_api_rate(&cfg, 9, 5).error == ESP_OK);
-    assert(strstr(last_url, "/v1/device/rating") != NULL);
+    assert(content_api_reaction(&cfg, 9, "dislike").error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/reaction") != NULL);
     assert(strstr(request_body, "\"item_id\":9") != NULL);
-    assert(strstr(request_body, "\"rating\":5") != NULL);
+    assert(strstr(request_body, "\"value\":\"dislike\"") != NULL);
     assert(has_authorization);
+}
+
+static void test_device_config(void)
+{
+    app_config_t cfg = config();
+    /* 整包拉取：响应原文透传给 device_config 解析，API 层不解释字段 */
+    const char *body = "{\"version\":2,\"display\":{\"flip\":true,\"next_interval_sec\":45,"
+        "\"night_off\":{\"enabled\":true,\"start\":\"23:00\",\"end\":\"07:00\"}},"
+        "\"focus\":{\"enabled\":true,\"sit_minutes\":40,\"rest_minutes\":10,\"daily_goal\":8},"
+        "\"market\":{\"enabled\":true,\"red_up\":true}}";
+    response(body, 200);
+    config_resp_t resp;
+    net_result_t result = config_api_get(&cfg, &resp);
+    assert(result.error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/config") != NULL);
+    assert(has_authorization && !strcmp(authorization, "Bearer dbt-token"));
+    assert(!strcmp(resp.body, body));
+
+    /* 确认：回传已应用的版本号 */
+    response("{}", 200);
+    assert(config_api_ack(&cfg, 2).error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/config/ack") != NULL);
+    assert(strstr(request_body, "\"version\":2") != NULL);
+    assert(has_authorization);
+
+    /* 版本 0（从未同步）不发确认 */
+    assert(config_api_ack(&cfg, 0).error == ESP_ERR_INVALID_ARG);
 }
 
 static void test_presence_report_payload(void)
@@ -227,6 +254,21 @@ static void test_presence_report_payload(void)
     assert(strstr(request_body, "\"pairing_cleared\":true") != NULL);
 }
 
+static void test_presence_config_payload(void)
+{
+    app_config_t cfg = config();
+    /* 配置端点只承载配对命令：策略参数由设备配置整包（device_config）下发 */
+    response("{\"enroll_requested\":true,\"enroll_nonce\":\"nonce-2\","
+             "\"enroll_expires_at\":\"2026-12-24T10:00:00Z\",\"clear_pairing\":false,"
+             "\"server_time\":\"2026-12-24T09:00:00Z\"}", 200);
+    focus_config_resp_t out;
+    assert(focus_api_config(&cfg, &out).error == ESP_OK);
+    assert(strstr(last_url, "/v1/device/presence") != NULL);
+    assert(out.enroll_requested && !strcmp(out.enroll_nonce, "nonce-2"));
+    assert(!out.clear_pairing);
+    assert(!strcmp(out.server_time, "2026-12-24T09:00:00Z"));
+}
+
 static void test_errors(void)
 {
     app_config_t cfg = config();
@@ -241,7 +283,7 @@ static void test_connection_reuse(void)
     app_config_t cfg = config();
     int before = init_count;
     response("{}", 200);
-    assert(content_api_rate(&cfg, 11, 3).error == ESP_OK);
+    assert(content_api_reaction(&cfg, 11, "neutral").error == ESP_OK);
     response("{\"status\":\"pending\",\"pairing_code\":\"112233\"}", 200);
     link_pairing_resp_t pairing;
     assert(link_api_pairing(&cfg, &pairing).error == ESP_OK);
@@ -253,7 +295,7 @@ static void test_token_cleared_without_config(void)
     /* 图片下载不带 config：复用句柄时必须清掉上一请求残留的 Authorization */
     app_config_t cfg = config();
     response("{}", 200);
-    assert(content_api_rate(&cfg, 12, 5).error == ESP_OK);
+    assert(content_api_reaction(&cfg, 12, "like").error == ESP_OK);
     assert(has_authorization);
 
     /* 尾部 NUL 仅为桩的 strlen 服务，不计入响应体长度 */
@@ -272,7 +314,9 @@ int main(void)
     test_register();
     test_pairing_and_me();
     test_stocks();
-    test_rating();
+    test_reaction();
+    test_device_config();
+    test_presence_config_payload();
     test_presence_report_payload();
     test_errors();
     test_connection_reuse();

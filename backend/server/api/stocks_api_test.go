@@ -34,13 +34,13 @@ func (apiFakeProvider) FetchOne(ctx context.Context, code string) (quote.Quote, 
 }
 
 func TestDeviceStocksIsTenantScoped(t *testing.T) {
-	s, db, userA, userB, _, _ := setupTenancy(t)
+	s, db, _, _, _, _ := setupTenancy(t)
 	provider := apiFakeProvider{}
 	s.Watchlist = watchlist.New(db, provider)
 	s.Stocks = stocks.New(provider, s.Watchlist, 30)
 
-	_ = db.Create(&models.UserStock{UserID: userA.ID, Code: "sh600519", Name: "贵州茅台", Alias: "茅台"}).Error
-	_ = db.Create(&models.UserStock{UserID: userB.ID, Code: "hk00700", Name: "腾讯控股"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "db-a", Code: "sh600519", Name: "贵州茅台", Alias: "茅台"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "db-b", Code: "hk00700", Name: "腾讯控股"}).Error
 	s.Stocks.PutQuote(quote.Quote{Code: "sh600519", Name: "贵州茅台", ChangePct: 1.2})
 	s.Stocks.PutQuote(quote.Quote{Code: "hk00700", Name: "腾讯控股", ChangePct: -0.5})
 
@@ -60,7 +60,7 @@ func TestDeviceStocksIsTenantScoped(t *testing.T) {
 
 	rec, gotA := fetch("token-a")
 	if rec.Code != http.StatusOK || gotA.WatchCount != 1 || len(gotA.Stocks) != 1 || gotA.Stocks[0].Code != "sh600519" {
-		t.Fatalf("unexpected user A snapshot: status=%d payload=%+v", rec.Code, gotA)
+		t.Fatalf("unexpected device A snapshot: status=%d payload=%+v", rec.Code, gotA)
 	}
 	if gotA.Stocks[0].Alias != "茅台" {
 		t.Fatalf("expected alias in device snapshot, got %+v", gotA.Stocks[0])
@@ -71,7 +71,7 @@ func TestDeviceStocksIsTenantScoped(t *testing.T) {
 
 	rec, gotB := fetch("token-b")
 	if rec.Code != http.StatusOK || gotB.WatchCount != 1 || len(gotB.Stocks) != 1 || gotB.Stocks[0].Code != "hk00700" {
-		t.Fatalf("unexpected user B snapshot: status=%d payload=%+v", rec.Code, gotB)
+		t.Fatalf("unexpected device B snapshot: status=%d payload=%+v", rec.Code, gotB)
 	}
 
 	if rec, _ := fetch("missing-token"); rec.Code != http.StatusUnauthorized {
@@ -100,7 +100,7 @@ func TestDeviceStocksRequiresBinding(t *testing.T) {
 	}
 }
 
-func TestUserStockRoutesAreTenantScoped(t *testing.T) {
+func TestDeviceStockRoutesAreTenantScoped(t *testing.T) {
 	s, db, userA, userB, _, _ := setupTenancy(t)
 	provider := apiFakeProvider{}
 	s.Watchlist = watchlist.New(db, provider)
@@ -111,6 +111,11 @@ func TestUserStockRoutesAreTenantScoped(t *testing.T) {
 	}
 	s.Auth = mgr
 
+	var deviceA models.Device
+	if err := db.Where("device_id = ?", "db-a").First(&deviceA).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	session := func(user models.User) *http.Cookie {
 		raw, err := mgr.NewSession("user", &user.ID, user.Email, "127.0.0.1", "test")
 		if err != nil {
@@ -120,56 +125,63 @@ func TestUserStockRoutesAreTenantScoped(t *testing.T) {
 	}
 	cookieA, cookieB := session(userA), session(userB)
 
+	path := "/api/devices/" + strconv.FormatUint(uint64(deviceA.ID), 10) + "/stocks"
+	stockPath := func(id uint) string { return path + "/" + strconv.FormatUint(uint64(id), 10) }
+
 	call := func(cookie *http.Cookie, method, body string, handler http.HandlerFunc) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, "/api/stocks", strings.NewReader(body))
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookie)
+		req.SetPathValue("id", strconv.FormatUint(uint64(deviceA.ID), 10))
 		rec := httptest.NewRecorder()
 		s.Auth.RequireUser(handler)(rec, req)
 		return rec
 	}
 
-	rec := call(cookieA, http.MethodPost, `{"market":"sh","code":"600519"}`, s.addUserStock)
+	rec := call(cookieA, http.MethodPost, `{"market":"sh","code":"600519"}`, s.addDeviceStock)
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("add user A stock: status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("add device stock: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var added userStockView
+	var added deviceStockView
 	if err := json.Unmarshal(rec.Body.Bytes(), &added); err != nil || added.Code != "sh600519" || !added.HasQuote {
 		t.Fatalf("unexpected add response: %+v err=%v", added, err)
 	}
 
-	rec = call(cookieA, http.MethodGet, "", s.listUserStocks)
-	var listA userStocksResponse
+	rec = call(cookieA, http.MethodGet, "", s.listDeviceStocks)
+	var listA deviceStocksResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &listA); err != nil {
 		t.Fatal(err)
 	}
 	if rec.Code != http.StatusOK || len(listA.Stocks) != 1 || listA.Stocks[0].Code != "sh600519" {
-		t.Fatalf("unexpected user A list: status=%d payload=%+v", rec.Code, listA)
+		t.Fatalf("unexpected device A list: status=%d payload=%+v", rec.Code, listA)
 	}
 
-	rec = call(cookieB, http.MethodGet, "", s.listUserStocks)
-	var listB userStocksResponse
-	_ = json.Unmarshal(rec.Body.Bytes(), &listB)
-	if len(listB.Stocks) != 0 {
-		t.Fatalf("user B must not see user A stocks: %+v", listB)
+	// 用户 B 无权操作用户 A 的设备。
+	rec = call(cookieB, http.MethodGet, "", s.listDeviceStocks)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant read must be 404, got %d", rec.Code)
+	}
+	rec = call(cookieB, http.MethodPost, `{"market":"hk","code":"700"}`, s.addDeviceStock)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("cross-tenant add must be 404, got %d", rec.Code)
 	}
 
-	// 用户 A 可以更新别名；用户 B 不能。
+	// 别名更新与删除走 stock_id 路径参数。
 	patchAlias := func(cookie *http.Cookie) *httptest.ResponseRecorder {
-		id := strconv.FormatUint(uint64(added.ID), 10)
-		req := httptest.NewRequest(http.MethodPatch, "/api/stocks/"+id, strings.NewReader(`{"alias":"茅台"}`))
-		req.SetPathValue("id", id)
+		req := httptest.NewRequest(http.MethodPatch, stockPath(added.ID), strings.NewReader(`{"alias":"茅台"}`))
+		req.SetPathValue("id", strconv.FormatUint(uint64(deviceA.ID), 10))
+		req.SetPathValue("stock_id", strconv.FormatUint(uint64(added.ID), 10))
 		req.Header.Set("Content-Type", "application/json")
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()
-		s.Auth.RequireUser(s.updateUserStock)(rec, req)
+		s.Auth.RequireUser(s.updateDeviceStock)(rec, req)
 		return rec
 	}
 	rec = patchAlias(cookieA)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("update own alias: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var updated userStockView
+	var updated deviceStockView
 	_ = json.Unmarshal(rec.Body.Bytes(), &updated)
 	if updated.Alias != "茅台" {
 		t.Fatalf("unexpected alias response: %+v", updated)
@@ -178,22 +190,19 @@ func TestUserStockRoutesAreTenantScoped(t *testing.T) {
 		t.Fatalf("cross-tenant alias update must be 404, got %d", rec.Code)
 	}
 
-	// 用户 B 不能删除用户 A 的关注项。
-	req := httptest.NewRequest(http.MethodDelete, "/api/stocks/"+strconv.FormatUint(uint64(added.ID), 10), nil)
-	req.SetPathValue("id", strconv.FormatUint(uint64(added.ID), 10))
-	req.AddCookie(cookieB)
-	rec = httptest.NewRecorder()
-	s.Auth.RequireUser(s.deleteUserStock)(rec, req)
-	if rec.Code != http.StatusNotFound {
+	remove := func(cookie *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodDelete, stockPath(added.ID), nil)
+		req.SetPathValue("id", strconv.FormatUint(uint64(deviceA.ID), 10))
+		req.SetPathValue("stock_id", strconv.FormatUint(uint64(added.ID), 10))
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		s.Auth.RequireUser(s.deleteDeviceStock)(rec, req)
+		return rec
+	}
+	if rec := remove(cookieB); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant delete must be 404, got %d", rec.Code)
 	}
-
-	req = httptest.NewRequest(http.MethodDelete, "/api/stocks/"+strconv.FormatUint(uint64(added.ID), 10), nil)
-	req.SetPathValue("id", strconv.FormatUint(uint64(added.ID), 10))
-	req.AddCookie(cookieA)
-	rec = httptest.NewRecorder()
-	s.Auth.RequireUser(s.deleteUserStock)(rec, req)
-	if rec.Code != http.StatusOK {
+	if rec := remove(cookieA); rec.Code != http.StatusOK {
 		t.Fatalf("own delete must be 200, got %d", rec.Code)
 	}
 }
@@ -210,4 +219,41 @@ func TestNextDoesNotCarryStocks(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "stocks") {
 		t.Fatalf("/next must not include stocks: %s", rec.Body.String())
 	}
+	// next 携带 config_version，设备据此发现配置整包变化。
+	if !strings.Contains(rec.Body.String(), "config_version") {
+		t.Fatalf("/next must carry config_version: %s", rec.Body.String())
+	}
+}
+
+func TestDeviceStocksCarryConfigVersion(t *testing.T) {
+	s, db, userA, _, _, _ := setupTenancy(t)
+	provider := apiFakeProvider{}
+	s.Watchlist = watchlist.New(db, provider)
+	s.Stocks = stocks.New(provider, s.Watchlist, 30)
+
+	// 先让设备端拉一次配置生成默认行（version=1）。
+	req := httptest.NewRequest(http.MethodGet, "/v1/device/config", nil)
+	req.Header.Set("Authorization", "Bearer token-a")
+	rec := httptest.NewRecorder()
+	s.deviceConfigGet(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("device config get: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var config deviceConfigResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &config); err != nil {
+		t.Fatal(err)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/v1/device/stocks", nil)
+	req.Header.Set("Authorization", "Bearer token-a")
+	rec = httptest.NewRecorder()
+	s.deviceStocks(rec, req)
+	var payload stocks.Snapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.ConfigVersion != config.Version {
+		t.Fatalf("stocks config_version=%d must match device config version=%d", payload.ConfigVersion, config.Version)
+	}
+	_ = userA
 }

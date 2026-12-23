@@ -55,7 +55,6 @@ function showTab(tab, updateUrl) {
     try { history.replaceState(null, '', path); } catch (e) { /* 忽略 */ }
   }
   if (tab === 'wifi' && !networksLoaded) scanNetworks();
-  if (tab === 'settings' && status && !settingsDirty) fillSettings(status, true);
   if (tab === 'pair' && status) renderPairing();
 }
 
@@ -104,6 +103,7 @@ function applyStatus(s) {
   setText('infoFirmware', s.firmware || '—');
   setText('infoModel', s.model || '—');
   setText('infoIp', s.ip || (s.wifi_mode === 1 ? '192.168.4.1' : '—'));
+  setText('infoConfigVersion', s.config_version ? 'v' + s.config_version : '未同步');
   setText('infoConfig', s.config_state || '—');
 
   setText('currentSsid', s.ssid || '未连接');
@@ -111,7 +111,6 @@ function applyStatus(s) {
   setText('wifiPageState', s.wifi_status === 2 ? '已连接' : (s.wifi_mode === 1 ? '配网模式' : '未连接'));
   setPill($('currentPill'), s.wifi_status === 2 ? '已连接' : '未连接', s.wifi_status === 2 ? 'ok' : '');
   if (!settingsDirty && document.activeElement !== $('serverInput')) $('serverInput').value = s.api_base_url || '';
-  if (!settingsDirty) fillSettings(s);
   if (s.pomodoro) {
     pomodoroStatus = s.pomodoro;
     renderPomodoro();
@@ -153,7 +152,7 @@ function renderPomodoro() {
   } else {
     stateNode.textContent = '未配对手机';
     hintNode.textContent = p.enabled === false
-      ? '功能未启用：请先在 dibao 用户管理页的「专注」中开启'
+      ? '功能未启用：请在 dibao App 的设备设置中开启'
       : '配对后设备会通过蓝牙判断你在不在附近，无需维持连接';
     setPill(pill, '未配对', '');
     enroll.textContent = '开始配对手机';
@@ -200,16 +199,6 @@ function renderPairing() {
     setPill(statePill, p.state === 'registering' ? '注册中' : '未绑定', '');
     setText('pairMessageText', p.message || (p.state === 'setup' ? '请先配置服务器地址' : '等待设备注册…'));
   }
-}
-
-function fillSettings(s, force) {
-  if (!s) return;
-  if (!force && settingsDirty) return;
-  const seconds = Math.round((s.next_interval_ms || 60000) / 1000);
-  if (document.activeElement !== $('customSec')) $('customSec').value = seconds;
-  $$('.chip[data-sec]').forEach((chip) => chip.classList.toggle('is-on', Number(chip.dataset.sec) === seconds));
-  const flip = Number(s.display_flip || 0);
-  $$('#flipSeg button').forEach((button) => button.classList.toggle('is-on', Number(button.dataset.flip) === flip));
 }
 
 async function refresh() {
@@ -346,15 +335,6 @@ function setServerHint(message, kind) {
   hint.className = 'hint' + (kind ? ' ' + kind : '');
 }
 
-function currentFlip() {
-  const active = document.querySelector('#flipSeg button.is-on');
-  return active ? Number(active.dataset.flip) : 0;
-}
-
-function setFlip(value) {
-  $$('#flipSeg button').forEach((button) => button.classList.toggle('is-on', Number(button.dataset.flip) === Number(value)));
-}
-
 $$('.tab').forEach((button) => button.addEventListener('click', () => showTab(button.dataset.tab)));
 $$('[data-go]').forEach((button) => button.addEventListener('click', () => showTab(button.dataset.go)));
 
@@ -376,27 +356,6 @@ $('serverInput').addEventListener('input', () => {
   setServerHint('只填域名也可以，保存时会整理成根地址');
 });
 
-$$('.chip[data-sec]').forEach((chip) => {
-  chip.addEventListener('click', () => {
-    settingsDirty = true;
-    $$('.chip[data-sec]').forEach((item) => item.classList.toggle('is-on', item === chip));
-    $('customSec').value = chip.dataset.sec;
-  });
-});
-$('customSec').addEventListener('input', () => {
-  settingsDirty = true;
-  const value = Number($('customSec').value);
-  $$('.chip[data-sec]').forEach((item) => item.classList.toggle('is-on', Number(item.dataset.sec) === value));
-});
-
-$('flipSeg').addEventListener('click', (event) => {
-  const button = event.target.closest('button[data-flip]');
-  if (button) {
-    settingsDirty = true;
-    setFlip(button.dataset.flip);
-  }
-});
-
 $('settingsForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   const result = normalizeServer($('serverInput').value);
@@ -406,8 +365,6 @@ $('settingsForm').addEventListener('submit', async (event) => {
     $('serverInput').focus();
     return;
   }
-  const seconds = Math.min(600, Math.max(10, Number($('customSec').value) || 60));
-  $('customSec').value = seconds;
   $('serverInput').value = result.value;
   $('serverInput').classList.remove('is-error');
   setServerHint('已整理为根地址', 'ok');
@@ -415,31 +372,22 @@ $('settingsForm').addEventListener('submit', async (event) => {
   button.disabled = true;
   button.textContent = '保存中…';
   try {
-    const reply = await api('/api/server', {
+    await api('/api/server', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        api_base_url: result.value,
-        display_flip: currentFlip(),
-        next_interval_sec: seconds,
-      }),
+      body: JSON.stringify({ api_base_url: result.value }),
     });
     settingsDirty = false;
-    if (status) {
-      status.api_base_url = result.value;
-      status.display_flip = currentFlip();
-      status.next_interval_ms = seconds * 1000;
-      fillSettings(status, true);
-    }
+    if (status) status.api_base_url = result.value;
     $('savedText').hidden = false;
-    toast(reply && reply.restart ? '保存成功，设备正在重启…' : '设置已保存');
+    toast('地址已保存，设备将重新注册');
     setTimeout(() => { $('savedText').hidden = true; }, 2200);
-    if (reply && reply.restart) setTimeout(refresh, 2500);
+    setTimeout(refresh, 1200);
   } catch (e) {
     toast(e.message || '保存失败');
   } finally {
     button.disabled = false;
-    button.textContent = '保存设置';
+    button.textContent = '保存地址';
   }
 });
 

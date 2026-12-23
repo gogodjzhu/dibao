@@ -1,8 +1,9 @@
 #ifndef CONTENT_SVC_H
 #define CONTENT_SVC_H
 /*
- * 内容服务：next 候选、图片下载、解码移交、展示节奏、评分。
- * 展示状态机（双击评分、展示超时）由纯 C 的 content_fsm 承担。
+ * 内容服务：next 候选、图片下载、解码移交、展示节奏、三元评价。
+ * 展示状态机（双击评价、展示超时）由纯 C 的 content_fsm 承担；
+ * 展示时长与夜间暂停拉取由设备配置整包驱动。
  */
 #include "content_item.h"
 

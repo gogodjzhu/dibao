@@ -75,7 +75,7 @@
 
       <div class="actions">
         <button class="btn secondary" data-go="wifi">更换网络</button>
-        <button class="btn secondary" data-go="settings">显示设置</button>
+        <button class="btn secondary" data-go="settings">服务器设置</button>
       </div>
 
       <details class="details card">
@@ -85,6 +85,7 @@
           <div class="detailrow"><span>固件</span><b id="infoFirmware">—</b></div>
           <div class="detailrow"><span>型号</span><b id="infoModel">—</b></div>
           <div class="detailrow"><span>局域网 IP</span><b id="infoIp">—</b></div>
+          <div class="detailrow"><span>配置版本</span><b id="infoConfigVersion">—</b></div>
           <div class="detailrow"><span>配置状态</span><b id="infoConfig">—</b></div>
         </div>
       </details>
@@ -120,9 +121,9 @@
       <div class="pair-card card" id="pairPending" hidden>
         <div class="eyebrow">配对码</div>
         <div class="paircode" id="pairCode">------</div>
-        <div class="muted center">在 dibao 网页确认绑定</div>
+        <div class="muted center">打开 dibao App 输入配对码完成绑定</div>
         <a class="btn primary" id="openBind" href="#" target="_blank" rel="noreferrer">
-          打开绑定页面 <svg class="icon sm" aria-hidden="true"><use href="#i-arrow"/></svg>
+          在 App 中打开 <svg class="icon sm" aria-hidden="true"><use href="#i-arrow"/></svg>
         </a>
         <div class="linkline">
           <span id="bindLink">等待服务器地址</span>
@@ -166,13 +167,13 @@
         <div class="muted" style="font-size:10px;line-height:1.5">
           点击后打开 iPhone「设置 → 蓝牙」，选择 <b id="focusDeviceName">Dibao-XXXX</b> 完成配对。
           如果 iPhone 仍保留旧配对记录，请先在蓝牙设置中「忽略此设备」再重试。
-          专注时长、离场判定等策略请在 dibao 用户管理页的「专注」中配置。
+          久坐提醒等策略请在 dibao App 的设备设置中配置。
         </div>
       </div>
     </section>
 
     <section class="page" data-page="settings" hidden>
-      <div class="pagehead"><h2>设置</h2><span class="muted">设备配置</span></div>
+      <div class="pagehead"><h2>设置</h2><span class="muted">服务器地址</span></div>
       <form class="settings card" id="settingsForm" novalidate>
         <label class="field">
           <span>服务器</span>
@@ -180,27 +181,14 @@
           <small class="hint" id="serverHint">只填域名也可以，保存时会整理成根地址</small>
         </label>
 
-        <div class="field">
-          <span>显示时长</span>
-          <div class="duration-row">
-            <button type="button" class="chip" data-sec="30">30 秒</button>
-            <button type="button" class="chip" data-sec="60">60 秒</button>
-            <button type="button" class="chip" data-sec="120">120 秒</button>
-            <button type="button" class="chip" data-sec="300">5 分钟</button>
-            <span class="duration-custom"><input class="input" id="customSec" type="number" min="10" max="600" value="60" aria-label="自定义秒数">秒</span>
-          </div>
-        </div>
-
-        <div class="field">
-          <span>屏幕方向</span>
-          <div class="segmented" id="flipSeg">
-            <button type="button" class="is-on" data-flip="0">正常</button>
-            <button type="button" data-flip="1">180° 翻转</button>
-          </div>
+        <div class="muted" style="font-size:10px;line-height:1.6">
+          展示时长、屏幕方向、夜间熄屏、久坐提醒与行情等设备配置由
+          dibao App 下发，设备自动同步；这里只负责告诉设备服务器在哪。
+          修改服务器地址后设备会清空令牌并重新注册，需要在 App 里重新绑定。
         </div>
 
         <div class="save-row">
-          <button type="submit" class="btn primary" style="flex:1" id="saveSettings">保存设置</button>
+          <button type="submit" class="btn primary" style="flex:1" id="saveSettings">保存地址</button>
           <span class="saved" id="savedText" hidden>已保存</span>
         </div>
       </form>

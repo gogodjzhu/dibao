@@ -1,10 +1,10 @@
 package stocks
 
-// 行情刷新服务：按全局间隔把所有用户关注列表去重后统一抓取，
+// 行情刷新服务：按全局间隔把所有设备关注列表去重后统一抓取，
 // 把最近一次成功结果保存在内存中，设备与用户页面只读这份快照。
 //
-// 关注列表属于租户数据，由 watchlist 包管理；本包只负责调度、缓存和
-// 按用户顺序组装响应。抓取失败时保留上一份缓存，避免设备行情栏突然消失。
+// 关注列表属于设备数据，由 watchlist 包管理；本包只负责调度、缓存和
+// 按设备顺序组装响应。抓取失败时保留上一份缓存，避免设备行情栏突然消失。
 
 import (
 	"context"
@@ -39,10 +39,12 @@ type DeviceQuote struct {
 }
 
 // Snapshot 是设备端一次行情请求的完整响应。
-// WatchCount 让固件区分“用户没有关注”和“暂时没有抓到行情”。
+// WatchCount 让固件区分“设备没有关注”和“暂时没有抓到行情”；
+// ConfigVersion 由接口层填入，供设备发现配置整包变化。
 type Snapshot struct {
 	RefreshSeconds int           `json:"refresh_seconds"`
 	WatchCount     int           `json:"watch_count"`
+	ConfigVersion  uint64        `json:"config_version"`
 	Stocks         []DeviceQuote `json:"stocks"`
 }
 
@@ -199,16 +201,11 @@ func (s *Service) QuotesFor(codes []string) map[string]quote.Quote {
 	return out
 }
 
-// SnapshotFor 返回用户全部关注行情，主要供测试和非设备场景使用。
-func (s *Service) SnapshotFor(ctx context.Context, userID uint) (Snapshot, error) {
-	return s.SnapshotForDevice(ctx, userID, "", 0)
-}
-
-// SnapshotForDevice 按用户关注顺序组装设备响应。
+// SnapshotForDevice 按设备关注顺序组装响应。
 // limit 大于 0 且关注数超过 limit 时，按设备轮换窗口返回 limit 条；
-// watch_count 始终是用户关注总数，固件据此判断是否清空本地行情。
-func (s *Service) SnapshotForDevice(ctx context.Context, userID uint, deviceID string, limit int) (Snapshot, error) {
-	items, err := s.watchlist.List(ctx, userID)
+// watch_count 始终是该设备关注总数，固件据此判断是否清空本地行情。
+func (s *Service) SnapshotForDevice(ctx context.Context, deviceID string, limit int) (Snapshot, error) {
+	items, err := s.watchlist.List(ctx, deviceID)
 	if err != nil {
 		return Snapshot{}, err
 	}

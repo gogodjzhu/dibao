@@ -137,22 +137,32 @@ func TestInterestFilterBlocksUntilScored(t *testing.T) {
 	}
 }
 
-func TestRatingIsScopedToSubscribedSource(t *testing.T) {
+func TestDeviceReactionIsScopedToSubscribedSource(t *testing.T) {
 	s, _, _, _, itemA, itemB := setupTenancy(t)
-	rate := func(token string, itemID uint) int {
-		body := `{"item_id":` + itoa(itemID) + `,"rating":5}`
-		req := httptest.NewRequest(http.MethodPost, "/v1/device/rating", strings.NewReader(body))
+	react := func(token string, itemID uint) int {
+		body := `{"item_id":` + itoa(itemID) + `,"value":"like"}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/device/reaction", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
-		s.deviceRating(rec, req)
+		s.deviceReaction(rec, req)
 		return rec.Code
 	}
-	if code := rate("token-a", itemA.ID); code != http.StatusOK {
-		t.Fatalf("own item rating should work, got %d", code)
+	if code := react("token-a", itemA.ID); code != http.StatusOK {
+		t.Fatalf("own item reaction should work, got %d", code)
 	}
-	if code := rate("token-a", itemB.ID); code != http.StatusNotFound {
+	if code := react("token-a", itemB.ID); code != http.StatusNotFound {
 		t.Fatalf("other tenant item must be rejected, got %d", code)
+	}
+
+	// 非法评价值拒绝。
+	req := httptest.NewRequest(http.MethodPost, "/v1/device/reaction", strings.NewReader(`{"item_id":1,"value":"love"}`))
+	req.Header.Set("Authorization", "Bearer token-a")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.deviceReaction(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid reaction value must be 400, got %d", rec.Code)
 	}
 }
 

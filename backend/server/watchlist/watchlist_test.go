@@ -53,7 +53,7 @@ func newDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	if err := db.AutoMigrate(&models.UserStock{}); err != nil {
+	if err := db.AutoMigrate(&models.DeviceStock{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return db
@@ -70,11 +70,11 @@ func provider() *fakeProvider {
 func TestAddNormalizesAndValidates(t *testing.T) {
 	svc := New(newDB(t), provider())
 
-	item, price, err := svc.Add(context.Background(), 1, quote.MarketHK, "700", "")
+	item, price, err := svc.Add(context.Background(), "dev-1", quote.MarketHK, "700", "")
 	if err != nil {
 		t.Fatalf("Add: %v", err)
 	}
-	if item.Code != "hk00700" || item.Name != "腾讯控股" || item.UserID != 1 {
+	if item.Code != "hk00700" || item.Name != "腾讯控股" || item.DeviceID != "dev-1" {
 		t.Fatalf("unexpected item: %+v", item)
 	}
 	if price.ChangePct != 2.0 {
@@ -84,7 +84,7 @@ func TestAddNormalizesAndValidates(t *testing.T) {
 	// 非法代码不应触达数据源
 	p := provider()
 	svc = New(newDB(t), p)
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "123", ""); !errors.Is(err, quote.ErrInvalidCode) {
+	if _, _, err := svc.Add(context.Background(), "dev-1", quote.MarketSH, "123", ""); !errors.Is(err, quote.ErrInvalidCode) {
 		t.Fatalf("expected ErrInvalidCode, got %v", err)
 	}
 	if len(p.calls) != 0 {
@@ -95,7 +95,7 @@ func TestAddNormalizesAndValidates(t *testing.T) {
 func TestAlias(t *testing.T) {
 	svc := New(newDB(t), provider())
 
-	item, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", "茅台")
+	item, _, err := svc.Add(context.Background(), "dev-1", quote.MarketSH, "600519", "茅台")
 	if err != nil {
 		t.Fatalf("Add with alias: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestAlias(t *testing.T) {
 		t.Fatalf("expected alias 茅台, got %q", item.Alias)
 	}
 
-	updated, err := svc.UpdateAlias(context.Background(), 1, item.ID, "  白酒  ")
+	updated, err := svc.UpdateAlias(context.Background(), "dev-1", item.ID, "  白酒  ")
 	if err != nil {
 		t.Fatalf("UpdateAlias: %v", err)
 	}
@@ -111,18 +111,18 @@ func TestAlias(t *testing.T) {
 		t.Fatalf("alias must be trimmed, got %q", updated.Alias)
 	}
 
-	// 跨租户更新必须失败
-	if _, err := svc.UpdateAlias(context.Background(), 2, item.ID, "别人的"); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Fatalf("expected not found for other tenant, got %v", err)
+	// 跨设备更新必须失败
+	if _, err := svc.UpdateAlias(context.Background(), "dev-2", item.ID, "别人的"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("expected not found for other device, got %v", err)
 	}
 
 	// 过长别名被拒绝
-	if _, err := svc.UpdateAlias(context.Background(), 1, item.ID, strings.Repeat("茅", 33)); !errors.Is(err, ErrAliasTooLong) {
+	if _, err := svc.UpdateAlias(context.Background(), "dev-1", item.ID, strings.Repeat("茅", 33)); !errors.Is(err, ErrAliasTooLong) {
 		t.Fatalf("expected ErrAliasTooLong, got %v", err)
 	}
 
 	// 清空别名恢复行情名称
-	cleared, err := svc.UpdateAlias(context.Background(), 1, item.ID, " ")
+	cleared, err := svc.UpdateAlias(context.Background(), "dev-1", item.ID, " ")
 	if err != nil {
 		t.Fatalf("clear alias: %v", err)
 	}
@@ -134,20 +134,20 @@ func TestAlias(t *testing.T) {
 func TestAddRejectsDuplicateAndLimit(t *testing.T) {
 	svc := New(newDB(t), provider())
 
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", ""); err != nil {
+	if _, _, err := svc.Add(context.Background(), "dev-1", quote.MarketSH, "600519", ""); err != nil {
 		t.Fatalf("first add: %v", err)
 	}
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", ""); !errors.Is(err, ErrDuplicate) {
+	if _, _, err := svc.Add(context.Background(), "dev-1", quote.MarketSH, "600519", ""); !errors.Is(err, ErrDuplicate) {
 		t.Fatalf("expected ErrDuplicate, got %v", err)
 	}
 
-	// 直接填充到上限，验证第 21 条被拒绝。
-	for i := 0; i < MaxPerUser-1; i++ {
-		if err := svc.db.Create(&models.UserStock{UserID: 1, Code: "sh" + pad(i, 6), Name: "测试"}).Error; err != nil {
+	// 直接填充到上限，验证第 201 条被拒绝。
+	for i := 0; i < MaxPerDevice-1; i++ {
+		if err := svc.db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: "sh" + pad(i, 6), Name: "测试"}).Error; err != nil {
 			t.Fatalf("seed: %v", err)
 		}
 	}
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketSZ, "000001", ""); !errors.Is(err, ErrLimitReached) {
+	if _, _, err := svc.Add(context.Background(), "dev-1", quote.MarketSZ, "000001", ""); !errors.Is(err, ErrLimitReached) {
 		t.Fatalf("expected ErrLimitReached, got %v", err)
 	}
 }
@@ -161,42 +161,42 @@ func pad(v, width int) string {
 	return string(out)
 }
 
-func TestTenantIsolation(t *testing.T) {
+func TestDeviceIsolation(t *testing.T) {
 	db := newDB(t)
 	svc := New(db, provider())
 
-	item1, _, err := svc.Add(context.Background(), 1, quote.MarketSH, "600519", "")
+	item1, _, err := svc.Add(context.Background(), "dev-1", quote.MarketSH, "600519", "")
 	if err != nil {
-		t.Fatalf("add user1: %v", err)
+		t.Fatalf("add dev-1: %v", err)
 	}
-	if _, _, err := svc.Add(context.Background(), 2, quote.MarketSZ, "000001", ""); err != nil {
-		t.Fatalf("add user2: %v", err)
+	if _, _, err := svc.Add(context.Background(), "dev-2", quote.MarketSZ, "000001", ""); err != nil {
+		t.Fatalf("add dev-2: %v", err)
 	}
 
-	one, _ := svc.List(context.Background(), 1)
-	two, _ := svc.List(context.Background(), 2)
+	one, _ := svc.List(context.Background(), "dev-1")
+	two, _ := svc.List(context.Background(), "dev-2")
 	if len(one) != 1 || one[0].Code != "sh600519" {
-		t.Fatalf("unexpected user1 list: %+v", one)
+		t.Fatalf("unexpected dev-1 list: %+v", one)
 	}
 	if len(two) != 1 || two[0].Code != "sz000001" {
-		t.Fatalf("unexpected user2 list: %+v", two)
+		t.Fatalf("unexpected dev-2 list: %+v", two)
 	}
 
-	// 用户 1 不能删除用户 2 的条目
-	if err := svc.Remove(context.Background(), 1, two[0].ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+	// 设备 1 不能删除设备 2 的条目
+	if err := svc.Remove(context.Background(), "dev-1", two[0].ID); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("expected not found, got %v", err)
 	}
-	still, _ := svc.List(context.Background(), 2)
+	still, _ := svc.List(context.Background(), "dev-2")
 	if len(still) != 1 {
-		t.Fatal("cross-tenant delete must not remove user2 item")
+		t.Fatal("cross-device delete must not remove dev-2 item")
 	}
 
-	if err := svc.Remove(context.Background(), 1, item1.ID); err != nil {
+	if err := svc.Remove(context.Background(), "dev-1", item1.ID); err != nil {
 		t.Fatalf("remove own item: %v", err)
 	}
-	one, _ = svc.List(context.Background(), 1)
+	one, _ = svc.List(context.Background(), "dev-1")
 	if len(one) != 0 {
-		t.Fatalf("user1 list should be empty, got %+v", one)
+		t.Fatalf("dev-1 list should be empty, got %+v", one)
 	}
 }
 
@@ -204,9 +204,9 @@ func TestCodesAreDeduplicated(t *testing.T) {
 	db := newDB(t)
 	svc := New(db, provider())
 
-	_ = db.Create(&models.UserStock{UserID: 1, Code: "sh600519", Name: "贵州茅台"}).Error
-	_ = db.Create(&models.UserStock{UserID: 2, Code: "sh600519", Name: "贵州茅台"}).Error
-	_ = db.Create(&models.UserStock{UserID: 2, Code: "hk00700", Name: "腾讯控股"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-1", Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-2", Code: "sh600519", Name: "贵州茅台"}).Error
+	_ = db.Create(&models.DeviceStock{DeviceID: "dev-2", Code: "hk00700", Name: "腾讯控股"}).Error
 
 	codes, err := svc.Codes(context.Background())
 	if err != nil {
@@ -220,7 +220,7 @@ func TestCodesAreDeduplicated(t *testing.T) {
 func TestProviderErrorPropagates(t *testing.T) {
 	p := &fakeProvider{err: quote.ErrUpstream}
 	svc := New(newDB(t), p)
-	if _, _, err := svc.Add(context.Background(), 1, quote.MarketUS, "AAPL", ""); !errors.Is(err, quote.ErrUpstream) {
+	if _, _, err := svc.Add(context.Background(), "dev-1", quote.MarketUS, "AAPL", ""); !errors.Is(err, quote.ErrUpstream) {
 		t.Fatalf("expected ErrUpstream, got %v", err)
 	}
 }

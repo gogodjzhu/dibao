@@ -48,7 +48,7 @@ static void check_created(void)
     assert(status.state == APP_CONFIG_CREATED);
     assert(active.schema_version == APP_CONFIG_SCHEMA);
     assert(!active.device_id[0] && !active.device_token[0]);
-    assert(!strcmp(active.wifi_ssid, "") && active.next_interval_ms == 0);
+    assert(!active.api_base_url[0] && !strcmp(active.wifi_ssid, ""));
 }
 
 static void check_save(void)
@@ -59,12 +59,11 @@ static void check_save(void)
     app_config_get_active(&active);
     assert(!strcmp(active.device_id, "db-abc") && !strcmp(active.device_token, "dbt-token"));
 
-    /* 修改服务器地址会清空旧令牌，强制重新注册。 */
-    assert(app_config_save_server("http://new-host:8088/", 1, 30000) == ESP_OK);
+    /* 修改服务器地址会清空旧令牌，强制重新注册（门户只保存地址）。 */
+    assert(app_config_save_server("http://new-host:8088/") == ESP_OK);
     app_config_get_active(&active);
     assert(!strcmp(active.api_base_url, "http://new-host:8088"));
     assert(!active.device_token[0] && !active.device_id[0]);
-    assert(active.display_flip == 1 && active.next_interval_ms == 30000);
 
     assert(app_config_save_wifi("Home", "secret123") == ESP_OK);
     app_config_get_active(&active);

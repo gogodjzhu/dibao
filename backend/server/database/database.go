@@ -70,15 +70,17 @@ func Init(cfg *config.DatabaseConfig, app *config.Config) error {
 		&models.UserSettings{},
 		&models.Source{},
 		&models.Subscription{},
-		&models.UserStock{},
 		&models.Item{},
 		&models.UserItemInterest{},
+		&models.ItemReaction{},
+		&models.Edition{},
+		&models.EditionItem{},
 		&models.Device{},
 		&models.DeviceItemView{},
 		&models.ItemNfcOpen{},
-		&models.ItemRating{},
-		&models.DevicePomodoroSettings{},
-		&models.DevicePomodoroState{},
+		&models.DeviceConfig{},
+		&models.DeviceStock{},
+		&models.DevicePresencePairing{},
 		&models.DevicePresenceSegment{},
 		&models.FetchJob{},
 		&models.AppSettings{},
@@ -150,6 +152,7 @@ func GetUserSettings(db *gorm.DB, userID uint) (models.UserSettings, error) {
 		UserID:             userID,
 		InterestThreshold:  global.DefaultInterestThreshold,
 		InterestRevision:   1,
+		EditionSize:        20,
 		TranslationDisplay: true,
 	}
 	err = db.FirstOrCreate(&cfg, models.UserSettings{UserID: userID}).Error
@@ -195,13 +198,16 @@ func Cleanup(maxAge time.Duration, imageDir string) (int64, int, error) {
 			if err := tx.Where("item_id IN ?", ids).Delete(&models.DeviceItemView{}).Error; err != nil {
 				return err
 			}
-			if err := tx.Where("item_id IN ?", ids).Delete(&models.ItemRating{}).Error; err != nil {
+			if err := tx.Where("item_id IN ?", ids).Delete(&models.ItemReaction{}).Error; err != nil {
 				return err
 			}
 			if err := tx.Where("item_id IN ?", ids).Delete(&models.ItemNfcOpen{}).Error; err != nil {
 				return err
 			}
 			if err := tx.Where("item_id IN ?", ids).Delete(&models.UserItemInterest{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("item_id IN ?", ids).Delete(&models.EditionItem{}).Error; err != nil {
 				return err
 			}
 			res := tx.Where("id IN ?", ids).Delete(&models.Item{})
@@ -217,6 +223,24 @@ func Cleanup(maxAge time.Duration, imageDir string) (int64, int, error) {
 	now := time.Now()
 	db.Where("expires_at < ?", now).Delete(&models.Session{})
 	db.Where("pairing_expires < ? AND status = ?", now, "pending").Delete(&models.Device{})
+
+	// 定版次日即过期；保留最近 30 天供阅读轨迹回看，更早的整刊清理。
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		cutoffDay := now.AddDate(0, 0, -30).Format("2006-01-02")
+		var editionIDs []uint
+		if err := tx.Model(&models.Edition{}).Where("day < ?", cutoffDay).Pluck("id", &editionIDs).Error; err != nil {
+			return err
+		}
+		if len(editionIDs) > 0 {
+			if err := tx.Where("edition_id IN ?", editionIDs).Delete(&models.EditionItem{}).Error; err != nil {
+				return err
+			}
+			return tx.Where("id IN ?", editionIDs).Delete(&models.Edition{}).Error
+		}
+		return nil
+	}); err != nil {
+		return 0, 0, fmt.Errorf("cleanup old editions: %w", err)
+	}
 
 	removed, err := gcImages(imageDir)
 	if err != nil {

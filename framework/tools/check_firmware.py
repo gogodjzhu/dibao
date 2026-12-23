@@ -74,7 +74,8 @@ def assert_no_includes(sources, pattern, message):
 # 1. 内核零 esp_* 依赖
 assert_no_includes(component_sources("kernel"), r'#\s*include\s+[<"]esp_', "内核不允许包含 esp_* 头")
 # 2. 服务层：仅日志/错误码；不调用其他服务的函数
-for svc in ("link_svc", "content_svc", "market_svc", "focus_svc"):
+#    （config_sync 的 observe 是基础设施调用，如同 net_broker，仅 init 禁止跨调）
+for svc in ("link_svc", "content_svc", "market_svc", "focus_svc", "config_sync"):
     sources = component_sources(svc)
     for path in sources:
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -84,8 +85,9 @@ for svc in ("link_svc", "content_svc", "market_svc", "focus_svc"):
                     f"{svc}/{path.name}: 服务层不允许包含 {match.group(1)}.h"
     for path in sources:
         text = path.read_text(encoding="utf-8")
-        for other in ("link_svc_init", "content_svc_init", "market_svc_init", "focus_svc_init"):
-            if other.startswith(svc.rsplit("_")[0] + "_svc_init"):
+        for other in ("link_svc_init", "content_svc_init", "market_svc_init", "focus_svc_init",
+                      "config_sync_init"):
+            if other == svc + "_init":
                 continue
             assert other not in text, f"{svc}/{path.name}: 服务间禁止调用 {other}"
 # 3. 展示层：不直接写屏、不调领域函数
@@ -93,7 +95,7 @@ for path in component_sources("ui_shell"):
     text = path.read_text(encoding="utf-8")
     assert "display_driver.h" not in text, f"ui_shell/{path.name}: 唯一写屏者是 display_port"
     for fn in ("link_svc_init", "content_svc_init", "market_svc_init", "focus_svc_init",
-               "broker_request", "broker_execute"):
+               "config_sync_init", "broker_request", "broker_execute"):
         assert fn not in text, f"ui_shell/{path.name}: 展示层禁止调用 {fn}"
 # 4. 门户：不发网络请求（除同步诊断端点）、不触碰组合根
 for path in component_sources("portal"):

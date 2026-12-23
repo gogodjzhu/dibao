@@ -1,21 +1,20 @@
 package api
 
-// 用户端行情关注列表接口。所有查询与删除都带 user_id，
-// 关注项是租户私有数据，不能跨用户读取或修改。
+// App 侧的设备行情关注列表：关注列表跟着单设备走，与用户账号解耦。
+// 所有操作先经 userDevice 校验设备归属，再按 device_id 作用域读写，
+// 不能跨设备读取或修改。
 
 import (
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
-	"dibao/backend/server/auth"
 	"dibao/backend/server/quote"
 	"dibao/backend/server/watchlist"
 	"gorm.io/gorm"
 )
 
-type userStockView struct {
+type deviceStockView struct {
 	ID        uint     `json:"id"`
 	Code      string   `json:"code"`
 	Name      string   `json:"name"`
@@ -24,14 +23,17 @@ type userStockView struct {
 	ChangePct *float64 `json:"change_pct,omitempty"`
 }
 
-type userStocksResponse struct {
-	RefreshSeconds int             `json:"refresh_seconds"`
-	Stocks         []userStockView `json:"stocks"`
+type deviceStocksResponse struct {
+	RefreshSeconds int              `json:"refresh_seconds"`
+	Stocks         []deviceStockView `json:"stocks"`
 }
 
-func (s *Server) listUserStocks(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFrom(r)
-	items, err := s.Watchlist.List(r.Context(), user.ID)
+func (s *Server) listDeviceStocks(w http.ResponseWriter, r *http.Request) {
+	device, ok := s.userDevice(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.Watchlist.List(r.Context(), device.DeviceID)
 	if err != nil {
 		internalError(w, err)
 		return
@@ -48,9 +50,9 @@ func (s *Server) listUserStocks(w http.ResponseWriter, r *http.Request) {
 		refresh = s.Stocks.RefreshSeconds()
 	}
 
-	out := make([]userStockView, 0, len(items))
+	out := make([]deviceStockView, 0, len(items))
 	for _, item := range items {
-		view := userStockView{ID: item.ID, Code: item.Code, Name: item.Name, Alias: item.Alias}
+		view := deviceStockView{ID: item.ID, Code: item.Code, Name: item.Name, Alias: item.Alias}
 		if price, ok := quotes[item.Code]; ok {
 			pct := price.ChangePct
 			view.HasQuote = true
@@ -61,29 +63,31 @@ func (s *Server) listUserStocks(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, view)
 	}
-
-	writeJSON(w, http.StatusOK, userStocksResponse{RefreshSeconds: refresh, Stocks: out})
+	writeJSON(w, http.StatusOK, deviceStocksResponse{RefreshSeconds: refresh, Stocks: out})
 }
 
-type addUserStockRequest struct {
+type addDeviceStockRequest struct {
 	Market string `json:"market"`
 	Code   string `json:"code"`
 	Alias  string `json:"alias"`
 }
 
-func (s *Server) addUserStock(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFrom(r)
-	if !s.Limiter.Allow("stock-add:"+strconv.FormatUint(uint64(user.ID), 10), 20, time.Minute) {
+func (s *Server) addDeviceStock(w http.ResponseWriter, r *http.Request) {
+	device, ok := s.userDevice(w, r)
+	if !ok {
+		return
+	}
+	if !s.Limiter.Allow("stock-add:"+device.DeviceID, 20, time.Minute) {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "添加行情过于频繁")
 		return
 	}
 
-	var req addUserStockRequest
+	var req addDeviceStockRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 
-	item, price, err := s.Watchlist.Add(r.Context(), user.ID, quote.Market(req.Market), req.Code, req.Alias)
+	item, price, err := s.Watchlist.Add(r.Context(), device.DeviceID, quote.Market(req.Market), req.Code, req.Alias)
 	switch {
 	case errors.Is(err, quote.ErrInvalidCode):
 		writeError(w, http.StatusBadRequest, "invalid_stock_code", err.Error())
@@ -108,22 +112,25 @@ func (s *Server) addUserStock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 校验阶段已经拿到实时行情，直接填充缓存，用户无需等待下一轮全局刷新。
+	// 校验阶段已经拿到实时行情，直接填充缓存，无需等待下一轮全局刷新。
 	if s.Stocks != nil {
 		s.Stocks.PutQuote(price)
 		s.Stocks.Notify()
 	}
 
 	pct := price.ChangePct
-	writeJSON(w, http.StatusCreated, userStockView{
+	writeJSON(w, http.StatusCreated, deviceStockView{
 		ID: item.ID, Code: item.Code, Name: item.Name, Alias: item.Alias,
 		HasQuote: true, ChangePct: &pct,
 	})
 }
 
-func (s *Server) updateUserStock(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFrom(r)
-	id, ok := pathID(r, "id")
+func (s *Server) updateDeviceStock(w http.ResponseWriter, r *http.Request) {
+	device, ok := s.userDevice(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(r, "stock_id")
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_id", "关注项 ID 不合法")
 		return
@@ -136,7 +143,7 @@ func (s *Server) updateUserStock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	item, err := s.Watchlist.UpdateAlias(r.Context(), user.ID, id, req.Alias)
+	item, err := s.Watchlist.UpdateAlias(r.Context(), device.DeviceID, id, req.Alias)
 	switch {
 	case errors.Is(err, watchlist.ErrAliasTooLong):
 		writeError(w, http.StatusBadRequest, "alias_too_long", err.Error())
@@ -149,7 +156,7 @@ func (s *Server) updateUserStock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	view := userStockView{ID: item.ID, Code: item.Code, Name: item.Name, Alias: item.Alias}
+	view := deviceStockView{ID: item.ID, Code: item.Code, Name: item.Name, Alias: item.Alias}
 	if s.Stocks != nil {
 		if price, ok := s.Stocks.QuotesFor([]string{item.Code})[item.Code]; ok {
 			pct := price.ChangePct
@@ -163,15 +170,18 @@ func (s *Server) updateUserStock(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-func (s *Server) deleteUserStock(w http.ResponseWriter, r *http.Request) {
-	user := auth.UserFrom(r)
-	id, ok := pathID(r, "id")
+func (s *Server) deleteDeviceStock(w http.ResponseWriter, r *http.Request) {
+	device, ok := s.userDevice(w, r)
+	if !ok {
+		return
+	}
+	id, ok := pathID(r, "stock_id")
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_id", "关注项 ID 不合法")
 		return
 	}
 
-	err := s.Watchlist.Remove(r.Context(), user.ID, id)
+	err := s.Watchlist.Remove(r.Context(), device.DeviceID, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeError(w, http.StatusNotFound, "stock_not_found", "关注项不存在")
 		return

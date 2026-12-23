@@ -6,5 +6,5 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES kernel lvgl board_config cjk_font media ui_limits display_port
               link_svc content_svc market_svc focus_svc stock_snapshot
-              text_utf8
+              config_sync device_config sys text_utf8
     PRIV_REQUIRES esp_common log heap esp_timer)

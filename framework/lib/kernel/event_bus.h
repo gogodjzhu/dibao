@@ -32,6 +32,7 @@ typedef enum {
     EVT_FORBIDDEN,          /* 任意端点返回 403，设备已解绑（单点广播） */
     EVT_LINK_BOUND,         /* 链接域进入绑定态：各域立即开始拉取 */
     EVT_LINK_RESET,         /* 链接域重置注册：各域清空本地数据 */
+    EVT_DEVICE_CONFIG,      /* 设备配置整包应用完成（服务端唯一权威） */
     EVT_CMD_RESTART,        /* 命令：延迟重启 */
     EVT_CMD_BLE_ENROLL,     /* 命令：打开 BLE 配对窗口 */
     EVT_CMD_PAIRING_REFRESH,/* 命令：刷新配对码 */
@@ -67,6 +68,7 @@ typedef struct { int64_t timestamp_ms; } evt_button_t;
 /* status/mode 与 wifi 适配器枚举数值一致 */
 typedef struct { uint8_t status; uint8_t mode; uint16_t reserved; } evt_wifi_changed_t;
 typedef struct { uint32_t generation; } evt_config_changed_t;
+typedef struct { uint32_t version; } evt_device_config_t;
 typedef struct { uint32_t delay_ms; } evt_cmd_restart_t;
 
 /* 订阅：mask 为 event_type_t 的位掩码；返回 false 表示订阅表已满 */

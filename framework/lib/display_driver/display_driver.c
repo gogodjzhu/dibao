@@ -9,6 +9,8 @@
 static spi_device_handle_t s_spi;
 /* 倒装开关只影响 MADCTL 方向位；逻辑坐标系（320x240）与所有调用方不变 */
 static bool s_flip180;
+/* 夜间熄屏状态：睡眠指令幂等，重复进入/唤醒直接返回 */
+static bool s_sleeping;
 
 static esp_err_t send_data(bool command, const void *data, size_t size)
 {
@@ -58,9 +60,32 @@ esp_err_t display_driver_init(void)
     return ESP_OK;
 }
 
+esp_err_t display_driver_sleep(void)
+{
+    if (!s_spi) return ESP_ERR_INVALID_STATE;
+    if (s_sleeping) return ESP_OK;
+    esp_err_t err = command(0x10);   /* SLPIN */
+    if (err != ESP_OK) return err;
+    /* 睡眠指令生效需短暂等待后才允许下一条命令 */
+    vTaskDelay(pdMS_TO_TICKS(10));
+    s_sleeping = true;
+    return ESP_OK;
+}
+
+esp_err_t display_driver_wake(void)
+{
+    if (!s_spi) return ESP_ERR_INVALID_STATE;
+    if (!s_sleeping) return ESP_OK;
+    esp_err_t err = command(0x11);   /* SLPOUT */
+    if (err != ESP_OK) return err;
+    vTaskDelay(pdMS_TO_TICKS(120));  /* 唤醒后 120ms 才可正常写屏 */
+    s_sleeping = false;
+    return ESP_OK;
+}
+
 esp_err_t display_driver_write(int x, int y, int width, int height, const uint16_t *pixels)
 {
-    if (!s_spi || !pixels || x < 0 || y < 0 || width <= 0 || height <= 0
+    if (!s_spi || s_sleeping || !pixels || x < 0 || y < 0 || width <= 0 || height <= 0
         || width > DISPLAY_WIDTH - x || height > DISPLAY_HEIGHT - y) return ESP_ERR_INVALID_ARG;
     uint16_t x2 = x + width - 1, y2 = y + height - 1;
     uint8_t columns[] = {x >> 8, x, x2 >> 8, x2};

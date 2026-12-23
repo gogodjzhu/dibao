@@ -42,6 +42,12 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+// readBody 读取请求体原文（限流），供需要原始 JSON 做宽松解析的处理器使用。
+func readBody(r *http.Request) ([]byte, error) {
+	defer r.Body.Close()
+	return io.ReadAll(io.LimitReader(r.Body, maxJSONBody))
+}
+
 func pathID(r *http.Request, name string) (uint, bool) {
 	raw := r.PathValue(name)
 	id, err := strconv.ParseUint(raw, 10, 32)

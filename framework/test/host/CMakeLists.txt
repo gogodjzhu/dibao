@@ -10,17 +10,19 @@ set(ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 add_library(cjson STATIC "${IDF_PATH}/components/json/cJSON/cJSON.c")
 target_include_directories(cjson PUBLIC "${IDF_PATH}/components/json/cJSON")
 
-# 纯模型库：配置、内容协议、行情、展示状态机、久坐提醒状态机
+# 纯模型库：配置、设备配置整包、内容协议、行情、展示状态机、久坐提醒状态机
 add_library(models STATIC
     "${ROOT}/lib/app_config/config_model.c"
+    "${ROOT}/lib/device_config/device_model.c"
     "${ROOT}/lib/content/content_item.c"
     "${ROOT}/lib/stock_snapshot/stock_snapshot.c"
     "${ROOT}/lib/text_utf8/text_utf8.c"
     "${ROOT}/lib/content_svc/content_fsm.c"
     "${ROOT}/lib/sit_reminder/sit_reminder.c")
 target_include_directories(models PUBLIC
-    "${ROOT}/lib/app_config" "${ROOT}/lib/content" "${ROOT}/lib/stock_snapshot"
-    "${ROOT}/lib/text_utf8" "${ROOT}/lib/content_svc" "${ROOT}/lib/sit_reminder" "${ROOT}/lib/ui_limits")
+    "${ROOT}/lib/app_config" "${ROOT}/lib/device_config" "${ROOT}/lib/content"
+    "${ROOT}/lib/stock_snapshot" "${ROOT}/lib/text_utf8" "${ROOT}/lib/content_svc"
+    "${ROOT}/lib/sit_reminder" "${ROOT}/lib/ui_limits")
 target_link_libraries(models PUBLIC cjson m)
 target_compile_options(models PRIVATE -Wall -Wextra -Werror)
 
@@ -69,6 +71,7 @@ add_executable(test_transport test_transport.c
     "${ROOT}/lib/net_api/link_api.c"
     "${ROOT}/lib/net_api/content_api.c"
     "${ROOT}/lib/net_api/market_api.c"
+    "${ROOT}/lib/net_api/config_api.c"
     "${ROOT}/lib/net_api/focus_api.c")
 target_include_directories(test_transport PRIVATE stubs
     "${ROOT}/lib/http_transport" "${ROOT}/lib/net_api" "${ROOT}/lib/stock_snapshot")

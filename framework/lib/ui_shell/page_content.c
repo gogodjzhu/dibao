@@ -15,15 +15,15 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 评分条 5 段颜色（与旧实现一致） */
-static const uint32_t SCORE_COLORS[6] = {
-    0x333333, 0xE74C3C, 0xE67E22, 0xF1C40F, 0x2ECC71, 0x27AE60,
+/* 三元评价条 3 段颜色：0=底色（未选），1=赞（绿），2=中立（黄），3=踩（红） */
+static const uint32_t REACTION_COLORS[4] = {
+    0x333333, 0x2ECC71, 0xF1C40F, 0xE74C3C,
 };
 
 static lv_obj_t *s_image;
 static lv_image_dsc_t s_frame_dsc[MEDIA_SLOTS];
 static lv_obj_t *s_bar_row;
-static lv_obj_t *s_bar_segments[5];
+static lv_obj_t *s_bar_segments[3];
 static lv_obj_t *s_badge;
 static lv_obj_t *s_badge_label;
 static char s_badge_text[24];
@@ -61,7 +61,7 @@ static void build_frame_dscs(void)
 
 static void build_bottom_bar(void)
 {
-    /* 底部 2px：评分分段条 / 提交结果条共用 */
+    /* 底部 2px：三元评价条（赞/中立/踩）/ 提交结果条共用 */
     s_bar_row = lv_obj_create(lv_screen_active());
     lv_obj_set_size(s_bar_row, DISPLAY_WIDTH, DISPLAY_BAR_HEIGHT);
     lv_obj_set_pos(s_bar_row, 0, DISPLAY_HEIGHT - DISPLAY_BAR_HEIGHT);
@@ -72,10 +72,10 @@ static void build_bottom_bar(void)
     lv_obj_set_scrollable(s_bar_row, false);
     lv_obj_set_hidden(s_bar_row, true);
 
-    int seg_w = DISPLAY_WIDTH / 5;
-    for (int i = 0; i < 5; i++) {
+    int seg_w = DISPLAY_WIDTH / 3;
+    for (int i = 0; i < 3; i++) {
         s_bar_segments[i] = lv_obj_create(s_bar_row);
-        lv_obj_set_size(s_bar_segments[i], i == 4 ? DISPLAY_WIDTH - seg_w * 4 : seg_w,
+        lv_obj_set_size(s_bar_segments[i], i == 2 ? DISPLAY_WIDTH - seg_w * 2 : seg_w,
                         DISPLAY_BAR_HEIGHT);
         lv_obj_set_pos(s_bar_segments[i], seg_w * i, 0);
         lv_obj_set_style_bg_color(s_bar_segments[i], lv_color_hex(0x333333), LV_PART_MAIN);
@@ -111,22 +111,21 @@ static void build_badge(void)
 static void apply_bar(const content_snapshot_t *content)
 {
     if (!s_bar_row) return;
-    /* 提交期间保持评分条定格：选定分数的高亮原样保留到请求完成，
+    /* 提交期间保持评价条定格：选定档的高亮原样保留到请求完成，
      * 成功/失败后切反馈条，消除"色条消失到绿条出现"的网络往返空档。 */
     if (content->view == APP_RATING || content->view == APP_SUBMITTING) {
         lv_obj_set_hidden(s_bar_row, false);
-        int sel = content->rating;
+        int sel = content->rating;   /* 1=赞，2=中立，3=踩；0=未选 */
         if (sel < 0) sel = 0;
-        if (sel > 5) sel = 5;
-        for (int i = 0; i < 5; i++) {
-            lv_obj_set_style_bg_color(s_bar_segments[i],
-                lv_color_hex(sel > 0 && i < sel ? SCORE_COLORS[i + 1] : SCORE_COLORS[0]),
-                LV_PART_MAIN);
+        if (sel > 3) sel = 3;
+        for (int i = 0; i < 3; i++) {
+            uint32_t color = (sel > 0 && i == sel - 1) ? REACTION_COLORS[sel] : REACTION_COLORS[0];
+            lv_obj_set_style_bg_color(s_bar_segments[i], lv_color_hex(color), LV_PART_MAIN);
         }
     } else if (content->view == APP_FEEDBACK) {
         lv_obj_set_hidden(s_bar_row, false);
         uint32_t color = content->submit_ok ? 0x2ECC71 : 0xE74C3C;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 3; i++) {
             lv_obj_set_style_bg_color(s_bar_segments[i], lv_color_hex(color), LV_PART_MAIN);
         }
     } else {
@@ -327,7 +326,7 @@ void page_content_apply(const content_snapshot_t *content,
             frame = (const uint16_t *)media_frame_ptr((uint8_t)content->frame_slot);
         }
         banner_view_prepare(scr, &banner, market, frame);
-        /* 翻页重建整屏图像会追加为顶层，把 build 时创建的评分条与角标
+        /* 翻页重建整屏图像会追加为顶层，把 build 时创建的评价条与角标
          * 全部盖住（后创建者在上）；这里提回最顶层，保证翻页后仍可见。
          * 久坐提醒横幅最后提层，保持最高优先级的视觉提示。 */
         if (s_bar_row) lv_obj_move_to_index(s_bar_row, -1);

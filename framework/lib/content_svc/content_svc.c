@@ -1,9 +1,12 @@
-/* 内容服务实现：控制器内容段 + receive_results 的 next/rate 分支移植。
+/* 内容服务实现：控制器内容段 + receive_results 的 next/reaction 分支移植。
  * 图片解码经 media 任务异步完成，UI 任务只消费“帧就绪”事件。
- * 候选相位机：NONE → META(拿到条目) → IMAGE_WAIT → FRAME_WAIT → READY。 */
+ * 候选相位机：NONE → META(拿到条目) → IMAGE_WAIT → FRAME_WAIT → READY。
+ * 展示时长与夜间熄屏由设备配置整包（device_config）驱动。 */
 #include "content_svc.h"
 #include "config_service.h"
+#include "config_sync.h"
 #include "content_fsm.h"
+#include "device_config.h"
 #include "event_bus.h"
 #include "kernel.h"
 #include "link_svc.h"
@@ -12,6 +15,7 @@
 #include "restart_guard.h"
 #include "state_store.h"
 #include "system_state.h"
+#include "time_service.h"
 
 #include <esp_err.h>
 #include <esp_log.h>
@@ -21,10 +25,15 @@
 
 #define CONTENT_RETRY_MS        5000
 #define CONTENT_NO_CONTENT_MS   30000
+/* 夜间熄屏期间的拉取退避：时间到点后自动恢复 */
+#define CONTENT_NIGHT_RETRY_MS  5000
 /* 退役帧延迟释放：确保 LVGL 已完成一次带旧帧的渲染 */
 #define FRAME_RETIRE_MS         600
 
 static const char *TAG = "CONTENT";
+
+/* 三元评价取值：索引与 content_fsm 的 rating 一一对应（1~3） */
+static const char *const REACTION_VALUES[4] = {NULL, "like", "neutral", "dislike"};
 
 enum { CAND_NONE = 0, CAND_META, CAND_IMAGE_WAIT, CAND_FRAME_WAIT, CAND_READY };
 
@@ -74,6 +83,18 @@ static bool online_now(void)
     return s.online;
 }
 
+/* 夜间熄屏窗口：只在绑定后生效；未校时（无 RTC）不熄屏，避免错误时段关屏。 */
+static bool night_active(void)
+{
+    if (!link_bound()) return false;
+    int64_t epoch_ms;
+    if (!time_service_epoch_ms(&epoch_ms)) return false;
+    device_cfg_t cfg;
+    device_config_get(&cfg);
+    return device_model_night_active(&cfg.display.night_off,
+                                     device_model_minutes_utc8(epoch_ms));
+}
+
 static void publish(void)
 {
     content_snapshot_t snapshot = {
@@ -120,6 +141,8 @@ static void request_next(uint64_t now)
 {
     if (!link_bound()) { s.fsm.next_requested = false; return; }
     if (!config_service_https_ready()) { s.retry_at = now + 2000; return; }
+    /* 夜间熄屏：暂停拉取下一条（fsm.next_requested 保持，时间到点自动恢复） */
+    if (night_active()) { s.retry_at = now + CONTENT_NIGHT_RETRY_MS; return; }
     s.fsm.next_requested = true;
     if (!online_now() || broker_busy(NET_EP_NEXT) || (int64_t)now < s.retry_at) return;
     if (!broker_request(NET_EP_NEXT, NULL, 0)) {
@@ -147,7 +170,7 @@ static void clear_all(void)
 {
     broker_cancel(NET_EP_NEXT);
     broker_cancel(NET_EP_IMAGE);
-    broker_cancel(NET_EP_RATE);
+    broker_cancel(NET_EP_REACTION);
     clear_candidate();
     if (s.has_frame) {
         /* 屏上帧退役：等一拍让 LVGL 完成最后一次引用后归还 */
@@ -174,9 +197,12 @@ static void handle_action(app_action_t action, uint64_t now)
     } else if (action == APP_ACTION_RESTORE) {
         publish();
     } else if (action == APP_ACTION_SUBMIT) {
-        struct { uint32_t tag; int rating; } req = {.tag = s.fsm.item_id, .rating = s.fsm.rating};
-        if (online_now() && s.fsm.item_id
-            && broker_request(NET_EP_RATE, &req, sizeof(req))) {
+        struct { uint32_t tag; char value[8]; } req = {0};
+        req.tag = s.fsm.item_id;
+        if (s.fsm.rating >= 1 && s.fsm.rating <= 3)
+            snprintf(req.value, sizeof(req.value), "%s", REACTION_VALUES[s.fsm.rating]);
+        if (online_now() && req.value[0]
+            && broker_request(NET_EP_REACTION, &req, sizeof(req))) {
             publish();
         } else {
             restart_guard_record_failure();
@@ -205,9 +231,11 @@ static void try_display(uint64_t now)
     s.shown_slot = show_frame ? s.cand_frame_slot : -1;
     s.has_frame = show_frame;
 
-    app_config_t config;
-    config_service_get(&config);
-    app_state_shown(&s.fsm, s.cand_item.id, now, config.next_interval_ms);
+    /* 展示时长来自设备配置整包（服务端权威；5~120s 已在解析时收敛） */
+    device_cfg_t device_cfg;
+    device_config_get(&device_cfg);
+    app_state_shown(&s.fsm, s.cand_item.id, now,
+                    (uint32_t)device_cfg.display.next_interval_sec * 1000U);
 
     s.shown_item = s.cand_item;
     s.has_content = true;
@@ -270,6 +298,8 @@ static void on_next_result(void *ctx, net_ep_t ep, const void *resp, net_status_
 
     const content_item_t *item = resp;
     if (!item->image_url[0]) ESP_LOGW(TAG, "内容缺少图片 URL: item=%u", (unsigned)item->id);
+    /* 配置版本发现：next 响应零成本携带，版本前进即触发整包拉取 */
+    config_sync_observe(item->config_version);
 
     /* 采用新候选：旧候选连同其解码槽一起作废（迟到帧按条目 ID 丢弃） */
     clear_candidate();
@@ -321,7 +351,7 @@ static void on_image_result(void *ctx, net_ep_t ep, const void *resp, net_status
     }
 }
 
-static void on_rate_result(void *ctx, net_ep_t ep, const void *resp, net_status_t status)
+static void on_reaction_result(void *ctx, net_ep_t ep, const void *resp, net_status_t status)
 {
     (void)ctx; (void)ep; (void)resp;
     uint64_t now = kernel_now();
@@ -393,7 +423,7 @@ static void on_event(const event_t *event, void *ctx)
             /* 断网：放弃在途请求，屏上内容保留 */
             broker_cancel(NET_EP_NEXT);
             broker_cancel(NET_EP_IMAGE);
-            broker_cancel(NET_EP_RATE);
+            broker_cancel(NET_EP_REACTION);
             s.retry_at = now;
         }
         break;
@@ -436,7 +466,7 @@ void content_svc_init(void)
 
     broker_set_handler(NET_EP_NEXT, on_next_result, NULL);
     broker_set_handler(NET_EP_IMAGE, on_image_result, NULL);
-    broker_set_handler(NET_EP_RATE, on_rate_result, NULL);
+    broker_set_handler(NET_EP_REACTION, on_reaction_result, NULL);
 
     event_subscribe((1u << EVT_BUTTON) | (1u << EVT_MEDIA_FRAME)
                     | (1u << EVT_LINK_BOUND) | (1u << EVT_LINK_RESET)

@@ -1,5 +1,4 @@
 #include "config_model.h"
-#include "ui_limits.h"
 
 #include <cJSON.h>
 #include <ctype.h>
@@ -47,8 +46,6 @@ bool config_model_validate(const app_config_t *config)
     if (config->device_token[0] && !config->device_id[0]) return false;
     if (strlen(config->wifi_ssid) > 32 || strlen(config->wifi_password) > 64) return false;
     if (strchr(config->wifi_ssid, '\n') || strchr(config->wifi_password, '\n')) return false;
-    if (config->display_flip > 1) return false;
-    if (config->next_interval_ms && (config->next_interval_ms < 10000 || config->next_interval_ms > 600000)) return false;
     return true;
 }
 
@@ -75,10 +72,6 @@ bool config_model_parse(const char *json, app_config_t *out)
     copy_string(candidate.device_token, sizeof(candidate.device_token), cJSON_GetObjectItemCaseSensitive(root, "device_token"));
     copy_string(candidate.wifi_ssid, sizeof(candidate.wifi_ssid), cJSON_GetObjectItemCaseSensitive(root, "wifi_ssid"));
     copy_string(candidate.wifi_password, sizeof(candidate.wifi_password), cJSON_GetObjectItemCaseSensitive(root, "wifi_password"));
-    const cJSON *flip = cJSON_GetObjectItemCaseSensitive(root, "display_flip");
-    if (cJSON_IsNumber(flip)) candidate.display_flip = (uint8_t)flip->valueint;
-    const cJSON *interval = cJSON_GetObjectItemCaseSensitive(root, "next_interval_ms");
-    if (cJSON_IsNumber(interval) && interval->valuedouble >= 0) candidate.next_interval_ms = (uint32_t)interval->valuedouble;
     cJSON_Delete(root);
     if (!config_model_validate(&candidate)) return false;
     *out = candidate;
@@ -96,8 +89,6 @@ char *config_model_json(const app_config_t *config, bool include_wifi)
     cJSON_AddStringToObject(root, "device_token", config->device_token);
     cJSON_AddStringToObject(root, "wifi_ssid", config->wifi_ssid);
     if (include_wifi) cJSON_AddStringToObject(root, "wifi_password", config->wifi_password);
-    cJSON_AddNumberToObject(root, "display_flip", config->display_flip);
-    cJSON_AddNumberToObject(root, "next_interval_ms", config->next_interval_ms);
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return json;
@@ -121,13 +112,19 @@ bool config_model_stocks_url(const app_config_t *config, char *out, size_t size)
     return build_url(config, "/v1/device/stocks", true, out, size);
 }
 
-bool config_model_rating_url(const app_config_t *config, uint32_t item_id, char *out, size_t size)
+bool config_model_reaction_url(const app_config_t *config, char *out, size_t size)
 {
-    char suffix[64];
-    int n = snprintf(suffix, sizeof(suffix), "/v1/device/rating");
-    (void)n;
-    (void)item_id;
-    return build_url(config, suffix, true, out, size);
+    return build_url(config, "/v1/device/reaction", true, out, size);
+}
+
+bool config_model_config_url(const app_config_t *config, char *out, size_t size)
+{
+    return build_url(config, "/v1/device/config", true, out, size);
+}
+
+bool config_model_config_ack_url(const app_config_t *config, char *out, size_t size)
+{
+    return build_url(config, "/v1/device/config/ack", true, out, size);
 }
 
 bool config_model_register_url(const app_config_t *config, char *out, size_t size)

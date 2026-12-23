@@ -54,7 +54,7 @@ export function AdminOverviewPage() {
         <Col xs={12} md={6}><Card><Statistic title="订阅关系" value={data.counts.subscriptions} /></Card></Col>
         <Col xs={12} md={6}><Card><Statistic title="条目" value={data.counts.items} /></Card></Col>
         <Col xs={12} md={6}><Card><Statistic title="今日新增" value={data.counts.items_today} /></Card></Col>
-        <Col xs={12} md={6}><Card><Statistic title="评分" value={data.counts.ratings} /></Card></Col>
+        <Col xs={12} md={6}><Card><Statistic title="评价" value={data.counts.reactions} /></Card></Col>
         <Col xs={12} md={6}><Card><Statistic title="NFC 打开" value={data.counts.nfc_opens} /></Card></Col>
       </Row>
       <Row gutter={[16, 16]}>

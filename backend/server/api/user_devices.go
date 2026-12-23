@@ -27,6 +27,9 @@ type deviceView struct {
 	NFCURL          string     `json:"nfc_url"`
 	CurrentItemID   *uint      `json:"current_item_id"`
 	CurrentTitle    string     `json:"current_title"`
+	ConfigVersion   uint64     `json:"config_version"`
+	ConfigApplied   uint64     `json:"config_applied"`
+	ConfigPending   bool       `json:"config_pending"`
 }
 
 func deviceToView(db *gorm.DB, device *models.Device, r *http.Request) deviceView {
@@ -45,6 +48,14 @@ func deviceToView(db *gorm.DB, device *models.Device, r *http.Request) deviceVie
 		if err := db.Select("title").First(&item, *device.CurrentItemID).Error; err == nil {
 			view.CurrentTitle = item.Title
 		}
+	}
+	// 配置行由 /api/devices/{id}/config 首次访问时创建；此处只读。
+	var config models.DeviceConfig
+	if err := db.Select("version", "applied").
+		Where("device_id = ?", device.DeviceID).Limit(1).Find(&config).Error; err == nil && config.DeviceID != "" {
+		view.ConfigVersion = config.Version
+		view.ConfigApplied = config.Applied
+		view.ConfigPending = config.Version > config.Applied
 	}
 	return view
 }
@@ -178,15 +189,42 @@ func (s *Server) unbindDevice(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// revokeDevice 让旧 token 立即失效，设备下次请求会收到 401 并重新进入配对。
+// revokeDevice 让旧 token 立即失效并清空该设备的全部子数据
+// （行情关注、配置整包、配对命令、在场段、展示记录、NFC 记录），
+// 设备下次请求会收到 401 并重新进入配对，下一个租户不继承任何数据。
 func (s *Server) revokeDevice(device *models.Device) error {
 	raw, hash, prefix, err := auth.RandomToken(32, "revoked_")
 	_ = raw
 	if err != nil {
 		return err
 	}
-	return s.DB.Model(device).Updates(map[string]any{
-		"user_id": nil, "status": "revoked", "token_hash": hash, "token_prefix": prefix,
-		"pairing_code": "", "pairing_expires": nil, "current_item_id": nil,
-	}).Error
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(device).Updates(map[string]any{
+			"user_id": nil, "status": "revoked", "token_hash": hash, "token_prefix": prefix,
+			"pairing_code": "", "pairing_expires": nil, "current_item_id": nil,
+		}).Error; err != nil {
+			return err
+		}
+		return deleteDeviceChildren(tx, device.DeviceID)
+	})
+}
+
+// deleteDeviceChildren 删除单台设备的全部子表数据，解绑与注销共用。
+func deleteDeviceChildren(tx *gorm.DB, deviceID string) error {
+	for _, table := range []struct {
+		model any
+		scope string
+	}{
+		{&models.DeviceStock{}, "device_id = ?"},
+		{&models.DeviceConfig{}, "device_id = ?"},
+		{&models.DevicePresencePairing{}, "device_id = ?"},
+		{&models.DevicePresenceSegment{}, "device_id = ?"},
+		{&models.DeviceItemView{}, "device_id = ?"},
+		{&models.ItemNfcOpen{}, "device_id = ?"},
+	} {
+		if err := tx.Where(table.scope, deviceID).Delete(table.model).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

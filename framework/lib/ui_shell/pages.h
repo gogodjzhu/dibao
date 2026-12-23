@@ -14,6 +14,8 @@ void pages_build_connecting(const char *firmware, const char *ssid,
 void pages_build_pairing(const link_snapshot_t *link);
 void pages_build_no_content(void);
 void pages_build_error(void);
+/* 夜间熄屏页：纯黑无部件（屏已入睡眠，渲染被丢弃，仅为路由占位） */
+void pages_build_night(void);
 /* 每次构建前清屏并停掉 banner 节奏 */
 void pages_reset_screen(void);
 

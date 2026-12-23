@@ -78,6 +78,13 @@ bool stock_snapshot_parse(const char *json, stock_snapshot_t *out)
         snapshot.count = (uint8_t)count;
     }
 
+    /* 配置版本为可选字段：缺失按 0，不触发同步发现。 */
+    const cJSON *cv = cJSON_GetObjectItemCaseSensitive(root, "config_version");
+    if (cJSON_IsNumber(cv) && isfinite(cv->valuedouble) && cv->valuedouble >= 0
+        && cv->valuedouble <= UINT32_MAX) {
+        snapshot.config_version = (uint32_t)cv->valuedouble;
+    }
+
     /* 旧服务端没有 watch_count 时，用实际返回条数兜底，避免误清空缓存。 */
     if (!has_watch_count) snapshot.watch_count = snapshot.count;
 
@@ -100,9 +107,10 @@ void stock_snapshot_apply(stock_snapshot_t *snapshot, const stock_snapshot_t *up
         return;
     }
 
-    /* 仍有关注但本次没有行情：保留旧报价，只更新节奏信息。 */
+    /* 仍有关注但本次没有行情：保留旧报价，只更新节奏与版本信息。 */
     snapshot->watch_count     = update->watch_count;
     snapshot->refresh_seconds = update->refresh_seconds;
+    snapshot->config_version  = update->config_version;
 }
 
 uint32_t stock_snapshot_refresh_ms(const stock_snapshot_t *snapshot)

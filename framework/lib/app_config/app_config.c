@@ -56,8 +56,6 @@ static void defaults(app_config_t *config)
 #ifdef CONFIG_DEFAULT_SERVER_URL
     snprintf(config->api_base_url, sizeof(config->api_base_url), "%s", CONFIG_DEFAULT_SERVER_URL);
 #endif
-    config->next_interval_ms = 0;
-    config->display_flip = 0;
 #ifdef CONFIG_DEFAULT_WIFI_SSID
     snprintf(config->wifi_ssid, sizeof(config->wifi_ssid), "%s", CONFIG_DEFAULT_WIFI_SSID);
 #endif
@@ -194,7 +192,7 @@ esp_err_t app_config_save_wifi(const char *ssid, const char *password)
     return err;
 }
 
-esp_err_t app_config_save_server(const char *api_base_url, uint8_t display_flip, uint32_t next_interval_ms)
+esp_err_t app_config_save_server(const char *api_base_url)
 {
     if (!api_base_url || !config_model_http_url(api_base_url)) return ESP_ERR_INVALID_ARG;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -202,8 +200,6 @@ esp_err_t app_config_save_server(const char *api_base_url, uint8_t display_flip,
     snprintf(next.api_base_url, sizeof(next.api_base_url), "%s", api_base_url);
     size_t length = strlen(next.api_base_url);
     while (length > 0 && next.api_base_url[length - 1] == '/') next.api_base_url[--length] = '\0';
-    next.display_flip = display_flip ? 1 : 0;
-    next.next_interval_ms = next_interval_ms;
     /* 服务器地址变化后旧令牌失效，强制重新注册。 */
     if (strcmp(next.api_base_url, s_saved.api_base_url) != 0) {
         next.device_id[0] = '\0';

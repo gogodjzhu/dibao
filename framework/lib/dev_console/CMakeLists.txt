@@ -2,5 +2,5 @@
 idf_component_register(
     SRCS "dev_console.c"
     INCLUDE_DIRS "."
-    REQUIRES kernel sys app_config wifi net_api
+    REQUIRES kernel sys app_config wifi net_api device_config
     PRIV_REQUIRES freertos log esp_common)

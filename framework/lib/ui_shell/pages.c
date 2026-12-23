@@ -55,6 +55,14 @@ void pages_build_error(void)
     lv_obj_set_style_bg_color(scr, lv_color_hex(0x2d0a0a), LV_PART_MAIN);
 }
 
+void pages_build_night(void)
+{
+    pages_reset_screen();
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_hex(0x000000), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
+}
+
 void pages_build_no_content(void)
 {
     pages_reset_screen();
@@ -207,10 +215,10 @@ void pages_build_pairing(const link_snapshot_t *link)
         cjk_label(scr, "配对码", 14, 0x9aa4b2, 146, 50, 160, LV_TEXT_ALIGN_LEFT);
         lv_obj_t *code_label = cjk_label(scr, code, 30, 0xffffff, 146, 66, 160, LV_TEXT_ALIGN_LEFT);
         lv_obj_set_style_text_letter_space(code_label, 3, LV_PART_MAIN);
-        cjk_label(scr, link->message[0] ? link->message : "登录用户平台后输入配对码",
+        cjk_label(scr, link->message[0] ? link->message : "打开 dibao App 输入配对码",
                   14, 0xd0d5dd, 146, 112, 160, LV_TEXT_ALIGN_LEFT);
         cjk_label(scr, server, 14, 0x667085, 146, 158, 160, LV_TEXT_ALIGN_LEFT);
-        cjk_label(scr, "手机扫码，或访问服务器 /pair", 14, 0x667085,
+        cjk_label(scr, "手机扫码打开 App，或直接输入配对码", 14, 0x667085,
                   0, 210, TFT_WIDTH, LV_TEXT_ALIGN_CENTER);
     } else {
         lv_obj_t *spinner = lv_spinner_create(scr);

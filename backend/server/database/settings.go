@@ -31,6 +31,7 @@ type GlobalPatch struct {
 type UserPatch struct {
 	InterestPreferences *string
 	InterestThreshold   *float64
+	EditionSize         *int
 	TranslationDisplay  *bool
 }
 
@@ -112,6 +113,9 @@ func UpdateUserSettings(db *gorm.DB, userID uint, patch UserPatch) (models.UserS
 			return models.UserSettings{}, ErrInvalidSettings
 		}
 	}
+	if patch.EditionSize != nil && (*patch.EditionSize != 10 && *patch.EditionSize != 20 && *patch.EditionSize != 30) {
+		return models.UserSettings{}, ErrInvalidSettings
+	}
 	var cfg models.UserSettings
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
@@ -122,6 +126,9 @@ func UpdateUserSettings(db *gorm.DB, userID uint, patch UserPatch) (models.UserS
 		updates := map[string]any{}
 		if patch.InterestThreshold != nil {
 			updates["interest_threshold"] = *patch.InterestThreshold
+		}
+		if patch.EditionSize != nil {
+			updates["edition_size"] = *patch.EditionSize
 		}
 		if patch.TranslationDisplay != nil {
 			updates["translation_display"] = *patch.TranslationDisplay

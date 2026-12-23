@@ -24,10 +24,8 @@ typedef struct {
     char device_token[CONFIG_TOKEN_MAX];
     char wifi_ssid[33];
     char wifi_password[65];
-    /* 屏幕方向：0 正常，1 整屏 180° 翻转 */
-    uint8_t display_flip;
-    /* 每条内容展示时长；0 使用编译期默认值 */
-    uint32_t next_interval_ms;
+    /* 展示/专注/行情等设备配置由服务端整包下发（device_config 组件），
+     * 本结构只保留连接与身份；服务器地址变化即清空令牌重新注册。 */
 } app_config_t;
 
 /* 校验整份配置；空后端地址、空令牌是合法的未初始化状态。 */
@@ -39,7 +37,9 @@ char *config_model_json(const app_config_t *config, bool include_wifi);
 
 bool config_model_next_url(const app_config_t *config, char *out, size_t size);
 bool config_model_stocks_url(const app_config_t *config, char *out, size_t size);
-bool config_model_rating_url(const app_config_t *config, uint32_t item_id, char *out, size_t size);
+bool config_model_reaction_url(const app_config_t *config, char *out, size_t size);
+bool config_model_config_url(const app_config_t *config, char *out, size_t size);
+bool config_model_config_ack_url(const app_config_t *config, char *out, size_t size);
 bool config_model_register_url(const app_config_t *config, char *out, size_t size);
 bool config_model_me_url(const app_config_t *config, char *out, size_t size);
 bool config_model_pairing_url(const app_config_t *config, char *out, size_t size);

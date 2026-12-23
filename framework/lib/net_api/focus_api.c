@@ -1,5 +1,6 @@
-/* 在场域 API：策略拉取 + 心跳上报。
- * 心跳体只有一个 status 字段；配对回执字段仅在等待确认时附带。 */
+/* 在场域 API：配对命令拉取 + 心跳上报。
+ * 心跳体只有一个 status 字段；配对回执字段仅在等待确认时附带。
+ * 久坐策略参数不在本域——由设备配置整包（config_api + device_config）下发。 */
 #include "net_api.h"
 #include "api_util.h"
 
@@ -11,13 +12,6 @@ static bool parse_config(const char *json, focus_config_resp_t *out)
 {
     cJSON *root = cJSON_Parse(json);
     if (!root) return false;
-
-    const cJSON *settings = cJSON_GetObjectItemCaseSensitive(root, "settings");
-    const cJSON *source = cJSON_IsObject(settings) ? settings : root;
-    out->settings.enabled = api_json_true(source, "enabled", false);
-    out->settings.sit_minutes = (uint16_t)api_json_int(source, "sit_minutes", 45);
-    out->settings.away_timeout_seconds = (uint16_t)api_json_int(source, "away_timeout_seconds", 60);
-    out->settings.rssi_threshold = (int8_t)api_json_int(source, "rssi_threshold", -85);
 
     out->enroll_requested = api_json_true(root, "enroll_requested", false);
     api_copy_string(out->enroll_nonce, sizeof(out->enroll_nonce), root, "enroll_nonce");

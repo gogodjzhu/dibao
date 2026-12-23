@@ -3,6 +3,7 @@
 #include "dev_console.h"
 #include "app_config.h"
 #include "config_service.h"
+#include "device_config.h"
 #include "event_bus.h"
 #include "kernel.h"
 #include "net_api.h"
@@ -14,8 +15,6 @@
 #include <freertos/task.h>
 #include <stdio.h>
 #include <string.h>
-
-static const char *TAG = "CONSOLE";
 
 static void cmd_help(void)
 {
@@ -31,7 +30,12 @@ static void cmd_status(void)
     printf("wifi=%s status=%d ip=%s\n", config.wifi_ssid, wifi.status, wifi.ip);
     printf("server=%s device=%s token=%s\n", config.api_base_url,
            config.device_id, config.device_token[0] ? "set" : "none");
-    printf("flip=%u interval=%lums\n", (unsigned)config.display_flip, (unsigned long)config.next_interval_ms);
+    /* 设备配置整包摘要（服务端权威）：版本与轮播间隔 */
+    device_cfg_t device_cfg;
+    device_config_get(&device_cfg);
+    printf("cfg=v%u interval=%us flip=%u\n", (unsigned)device_cfg.version,
+           (unsigned)device_cfg.display.next_interval_sec,
+           (unsigned)device_cfg.display.flip);
 }
 
 static void handle_line(char *line)
@@ -52,9 +56,8 @@ static void handle_line(char *line)
     } else if (strncmp(line, "server ", 7) == 0) {
         char url[CONFIG_URL_MAX];
         if (sscanf(line + 7, "%255s", url) == 1 && config_model_http_url(url)) {
-            app_config_t before;
-            app_config_get_active(&before);
-            esp_err_t err = app_config_save_server(url, before.display_flip, before.next_interval_ms);
+            /* 只保存服务器地址；地址变化清空令牌重新注册 */
+            esp_err_t err = app_config_save_server(url);
             printf("server %s（仅当地址变化时清空令牌并重新注册）\n", err == ESP_OK ? "ok" : esp_err_to_name(err));
         } else {
             printf("usage: server <http://host:port>\n");

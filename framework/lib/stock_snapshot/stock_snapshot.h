@@ -29,6 +29,8 @@ typedef struct {
      * >0 且 quotes 为空表示服务端暂时没抓到行情，应保留旧缓存。 */
     uint16_t      watch_count;
     uint16_t      refresh_seconds;
+    /* 服务端设备配置版本：行情响应携带，行情服务据此发现整包变化。 */
+    uint32_t      config_version;
 } stock_snapshot_t;
 
 /* 解析 /v1/device/stocks 响应；失败不修改 out。 */

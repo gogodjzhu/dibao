@@ -1,5 +1,5 @@
-// Package web 嵌入用户端和管理端静态资源。两个入口共用一个 Vite 构建产物，
-// 但用户 bundle 不引用管理端页面；管理端只在配置的隐藏路径提供。
+// Package web 嵌入管理端静态资源。用户端 Web 已随产品改版移除，
+// 站点不再有公开首页；管理端 bundle 只在配置的隐藏路径提供。
 package web
 
 import (
@@ -19,26 +19,11 @@ func Mount(mux *http.ServeMux, adminPath string) {
 	}
 	files := http.FileServer(http.FS(sub))
 
+	// 管理端 bundle 的静态资源。
 	mux.Handle("GET /assets/", noCache(files))
 
-	user := func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/")
-		// 管理端入口只通过配置的隐藏路径提供，不直接暴露 admin.html。
-		if path == "admin.html" {
-			http.NotFound(w, r)
-			return
-		}
-		if path != "" && !strings.HasSuffix(path, "/") {
-			if file, err := sub.Open(path); err == nil {
-				file.Close()
-				files.ServeHTTP(w, r)
-				return
-			}
-		}
-		serveHTML(sub, w, "index.html")
-	}
-	mux.HandleFunc("GET /", user)
-
+	// 管理端入口只通过隐藏路径提供；其余路径（含 / 与 admin.html 直达）
+	// 一律 404，不暴露任何公开页面。
 	admin := func(w http.ResponseWriter, r *http.Request) {
 		serveAdminHTML(sub, w, adminPath)
 	}
@@ -57,17 +42,6 @@ func serveAdminHTML(sub fs.FS, w http.ResponseWriter, adminPath string) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Write([]byte(body))
-}
-
-func serveHTML(sub fs.FS, w http.ResponseWriter, name string) {
-	data, err := fs.ReadFile(sub, name)
-	if err != nil {
-		http.Error(w, "前端资源未构建", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Write(data)
 }
 
 func noCache(next http.Handler) http.Handler {

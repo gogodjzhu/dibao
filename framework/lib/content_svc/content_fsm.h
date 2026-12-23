@@ -10,7 +10,7 @@ typedef enum { APP_ACTION_NONE, APP_ACTION_NEXT, APP_ACTION_RATING, APP_ACTION_S
 typedef struct {
     app_view_state_t view;
     uint32_t item_id;
-    int rating;
+    int rating;    /* 三元评价：0=未选，1=like，2=neutral，3=dislike */
     int64_t display_deadline, remaining_ms, rating_deadline, feedback_deadline;
     int64_t display_ms;
     int64_t first_click, last_rating_click;

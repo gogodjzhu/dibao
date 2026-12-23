@@ -49,12 +49,18 @@ func (s *Server) registerPublic(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/register", s.mutating(s.register))
 	mux.HandleFunc("POST /api/auth/login", s.mutating(s.login))
 	mux.HandleFunc("POST /api/auth/logout", s.mutating(s.logout))
+	// /n/{slug} 302 跳原文只是未装 App 的兜底；iOS App 经 Universal Links
+	// 调 /api/nfc/{slug} 解析当前条目。
 	mux.HandleFunc("GET /n/{slug}", s.nfcRedirect)
+	mux.HandleFunc("GET /api/nfc/{slug}", s.resolveNFC)
+	mux.HandleFunc("GET /.well-known/apple-app-site-association", s.appleAppSiteAssociation)
 	mux.Handle("GET /image/", s.imageHandler())
 }
 
 func (s *Server) registerUser(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/me", s.Auth.RequireUser(s.me))
+	mux.HandleFunc("PATCH /api/me", s.Auth.RequireUser(s.mutating(s.patchMe)))
+	mux.HandleFunc("DELETE /api/me", s.Auth.RequireUser(s.mutating(s.deleteMe)))
 	mux.HandleFunc("POST /api/me/password", s.Auth.RequireUser(s.mutating(s.changePassword)))
 	mux.HandleFunc("GET /api/overview", s.Auth.RequireUser(s.overview))
 	mux.HandleFunc("GET /api/feeds", s.Auth.RequireUser(s.listFeeds))
@@ -66,10 +72,29 @@ func (s *Server) registerUser(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/feeds/{id}/items", s.Auth.RequireUser(s.listFeedItems))
 	mux.HandleFunc("POST /api/feeds/{id}/cover", s.Auth.RequireUser(s.mutating(s.uploadFeedCover)))
 	mux.HandleFunc("DELETE /api/feeds/{id}/cover", s.Auth.RequireUser(s.mutating(s.deleteFeedCover)))
+	// 今日邸报（定版）与阅读轨迹。
+	mux.HandleFunc("GET /api/edition/today", s.Auth.RequireUser(s.getEditionToday))
+	mux.HandleFunc("POST /api/edition/extra", s.Auth.RequireUser(s.mutating(s.postEditionExtra)))
+	mux.HandleFunc("GET /api/history", s.Auth.RequireUser(s.listHistory))
+	mux.HandleFunc("GET /api/items/{id}", s.Auth.RequireUser(s.getItemDetail))
+	mux.HandleFunc("POST /api/items/{id}/reaction", s.Auth.RequireUser(s.mutating(s.setItemReaction)))
+	mux.HandleFunc("DELETE /api/items/{id}/reaction", s.Auth.RequireUser(s.mutating(s.deleteItemReaction)))
+	// 设备：基础管理、配置整包、专注、行情关注、在场配对。
 	mux.HandleFunc("GET /api/devices", s.Auth.RequireUser(s.listDevices))
 	mux.HandleFunc("POST /api/devices/claim", s.Auth.RequireUser(s.mutating(s.claimDevice)))
 	mux.HandleFunc("PATCH /api/devices/{id}", s.Auth.RequireUser(s.mutating(s.updateDevice)))
 	mux.HandleFunc("POST /api/devices/{id}/unbind", s.Auth.RequireUser(s.mutating(s.unbindDevice)))
+	mux.HandleFunc("GET /api/devices/{id}/config", s.Auth.RequireUser(s.getDeviceConfig))
+	mux.HandleFunc("PUT /api/devices/{id}/config", s.Auth.RequireUser(s.mutating(s.putDeviceConfig)))
+	mux.HandleFunc("GET /api/devices/{id}/focus", s.Auth.RequireUser(s.getDeviceFocus))
+	mux.HandleFunc("GET /api/devices/{id}/stocks", s.Auth.RequireUser(s.listDeviceStocks))
+	mux.HandleFunc("POST /api/devices/{id}/stocks", s.Auth.RequireUser(s.mutating(s.addDeviceStock)))
+	mux.HandleFunc("PATCH /api/devices/{id}/stocks/{stock_id}", s.Auth.RequireUser(s.mutating(s.updateDeviceStock)))
+	mux.HandleFunc("DELETE /api/devices/{id}/stocks/{stock_id}", s.Auth.RequireUser(s.mutating(s.deleteDeviceStock)))
+	mux.HandleFunc("POST /api/devices/{id}/presence/enroll", s.Auth.RequireUser(s.mutating(s.startPresenceEnroll)))
+	mux.HandleFunc("DELETE /api/devices/{id}/presence/enroll", s.Auth.RequireUser(s.mutating(s.cancelPresenceEnroll)))
+	mux.HandleFunc("DELETE /api/devices/{id}/presence/pairing", s.Auth.RequireUser(s.mutating(s.clearPresencePairing)))
+	// 兴趣与阅读偏好。
 	mux.HandleFunc("GET /api/interest", s.Auth.RequireUser(s.getInterest))
 	mux.HandleFunc("PUT /api/interest", s.Auth.RequireUser(s.mutating(s.updateInterest)))
 	mux.HandleFunc("GET /api/interest/status", s.Auth.RequireUser(s.interestStatus))
@@ -77,15 +102,6 @@ func (s *Server) registerUser(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/interest/rescore", s.Auth.RequireUser(s.mutating(s.rescoreInterest)))
 	mux.HandleFunc("GET /api/settings", s.Auth.RequireUser(s.getUserSettings))
 	mux.HandleFunc("PUT /api/settings", s.Auth.RequireUser(s.mutating(s.updateUserSettings)))
-	mux.HandleFunc("GET /api/stocks", s.Auth.RequireUser(s.listUserStocks))
-	mux.HandleFunc("POST /api/stocks", s.Auth.RequireUser(s.mutating(s.addUserStock)))
-	mux.HandleFunc("PATCH /api/stocks/{id}", s.Auth.RequireUser(s.mutating(s.updateUserStock)))
-	mux.HandleFunc("DELETE /api/stocks/{id}", s.Auth.RequireUser(s.mutating(s.deleteUserStock)))
-	mux.HandleFunc("GET /api/devices/{id}/pomodoro", s.Auth.RequireUser(s.getUserPomodoro))
-	mux.HandleFunc("PUT /api/devices/{id}/pomodoro", s.Auth.RequireUser(s.mutating(s.updateUserPomodoro)))
-	mux.HandleFunc("POST /api/devices/{id}/pomodoro/enroll", s.Auth.RequireUser(s.mutating(s.startUserPomodoroEnroll)))
-	mux.HandleFunc("DELETE /api/devices/{id}/pomodoro/enroll", s.Auth.RequireUser(s.mutating(s.cancelUserPomodoroEnroll)))
-	mux.HandleFunc("DELETE /api/devices/{id}/pomodoro/pairing", s.Auth.RequireUser(s.mutating(s.clearUserPomodoroPairing)))
 }
 
 func (s *Server) registerDevice(mux *http.ServeMux) {
@@ -95,8 +111,10 @@ func (s *Server) registerDevice(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/device/pairing/refresh", s.devicePairingRefresh)
 	mux.HandleFunc("GET /v1/device/next", s.deviceNext)
 	mux.HandleFunc("GET /v1/device/stocks", s.deviceStocks)
-	mux.HandleFunc("POST /v1/device/rating", s.deviceRating)
-	mux.HandleFunc("GET /v1/device/presence", s.devicePomodoroConfig)
+	mux.HandleFunc("GET /v1/device/config", s.deviceConfigGet)
+	mux.HandleFunc("POST /v1/device/config/ack", s.deviceConfigAck)
+	mux.HandleFunc("POST /v1/device/reaction", s.deviceReaction)
+	mux.HandleFunc("GET /v1/device/presence", s.devicePresenceConfig)
 	mux.HandleFunc("POST /v1/device/presence", s.devicePresenceReport)
 }
 

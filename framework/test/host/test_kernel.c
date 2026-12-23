@@ -43,8 +43,11 @@ net_result_t link_api_health(const app_config_t *c) { (void)c; return (net_resul
 net_result_t content_api_next(const app_config_t *c, content_item_t *out) { (void)c; (void)out; return (net_result_t){.error = ESP_OK}; }
 net_result_t content_api_image(const app_config_t *c, const char *u, content_image_resp_t *out)
 { (void)c; (void)u; (void)out; return (net_result_t){.error = ESP_OK}; }
-net_result_t content_api_rate(const app_config_t *c, uint32_t id, int r) { (void)c; (void)id; (void)r; return (net_result_t){.error = ESP_OK}; }
+net_result_t content_api_reaction(const app_config_t *c, uint32_t item_id, const char *value)
+{ (void)c; (void)item_id; (void)value; return (net_result_t){.error = ESP_OK}; }
 net_result_t market_api_stocks(const app_config_t *c, stock_snapshot_t *out) { (void)c; (void)out; return (net_result_t){.error = ESP_OK}; }
+net_result_t config_api_get(const app_config_t *c, config_resp_t *out) { (void)c; (void)out; return (net_result_t){.error = ESP_OK}; }
+net_result_t config_api_ack(const app_config_t *c, uint32_t version) { (void)c; (void)version; return (net_result_t){.error = ESP_OK}; }
 net_result_t focus_api_config(const app_config_t *c, focus_config_resp_t *out) { (void)c; (void)out; return (net_result_t){.error = ESP_OK}; }
 net_result_t focus_api_report(const app_config_t *c, const focus_report_req_t *r) { (void)c; (void)r; return (net_result_t){.error = ESP_OK}; }
 
@@ -217,7 +220,7 @@ static void test_broker_lifecycle(void)
     broker_bind(fake_submit, fake_release);
     broker_set_handler(NET_EP_NEXT, test_handler, NULL);
     broker_set_handler(NET_EP_IMAGE, test_handler, NULL);
-    broker_set_handler(NET_EP_RATE, test_handler, NULL);
+    broker_set_handler(NET_EP_REACTION, test_handler, NULL);
     broker_set_handler(NET_EP_STOCKS, test_handler, NULL);
     event_subscribe((1u << EVT_AUTH_EXPIRED) | (1u << EVT_FORBIDDEN), auth_recorder, NULL);
 
@@ -259,11 +262,22 @@ static void test_broker_lifecycle(void)
     event_pump();
     assert(s_auth_events == 1 && s_forbidden_events == 1);
 
-    /* 标签透传 */
-    assert(broker_request(NET_EP_RATE, &(struct { uint32_t tag; int rating; }){.tag = 77, .rating = 4},
-                          broker_req_size(NET_EP_RATE)));
-    deliver_result(NET_EP_RATE, 5, ESP_OK, 200, NULL, 0, 77);
+    /* 标签透传：三元评价请求 {uint32_t tag; char value[8]} */
+    assert(broker_request(NET_EP_REACTION,
+                          &(struct { uint32_t tag; char value[8]; }){.tag = 77, .value = "dislike"},
+                          broker_req_size(NET_EP_REACTION)));
+    deliver_result(NET_EP_REACTION, 5, ESP_OK, 200, NULL, 0, 77);
     assert(s_handler_status.tag == 77);
+
+    /* 配置域端点：整包拉取无参数；确认 {uint32_t version} 尺寸不符整包拒绝 */
+    assert(broker_request(NET_EP_CONFIG, NULL, 0));
+    deliver_result(NET_EP_CONFIG, 6, ESP_OK, 200, NULL, 0, 0);
+    assert(!broker_busy(NET_EP_CONFIG));
+    assert(!broker_request(NET_EP_CONFIG_ACK, NULL, 0));
+    assert(broker_request(NET_EP_CONFIG_ACK, &(config_ack_req_t){.version = 3},
+                          broker_req_size(NET_EP_CONFIG_ACK)));
+    deliver_result(NET_EP_CONFIG_ACK, 7, ESP_OK, 200, NULL, 0, 0);
+    assert(!broker_busy(NET_EP_CONFIG_ACK));
 
     /* 超时兜底：处理方收到超时且 resp 为空 */
     assert(broker_request(NET_EP_STOCKS, NULL, 0));

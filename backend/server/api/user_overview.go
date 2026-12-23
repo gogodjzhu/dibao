@@ -14,7 +14,7 @@ type overviewCounts struct {
 	Devices       int64 `json:"devices"`
 	DevicesOnline int64 `json:"devices_online"`
 	ItemsToday    int64 `json:"items_today"`
-	Ratings       int64 `json:"ratings"`
+	Reactions     int64 `json:"reactions"`
 	NfcOpens      int64 `json:"nfc_opens"`
 }
 
@@ -50,9 +50,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		Joins("JOIN sources s ON s.id = items.source_id AND s.enabled = ?", true).
 		Where("COALESCE(items.published_at, items.created_at) >= ?", dayStart).
 		Distinct("items.id").Count(&counts.ItemsToday)
-	s.DB.Table("item_ratings r").
-		Joins("JOIN devices d ON d.device_id = r.device_id AND d.user_id = ?", user.ID).
-		Count(&counts.Ratings)
+	s.DB.Model(&models.ItemReaction{}).Where("user_id = ?", user.ID).Count(&counts.Reactions)
 	s.DB.Table("item_nfc_opens o").
 		Joins("JOIN devices d ON d.device_id = o.device_id AND d.user_id = ?", user.ID).
 		Select("COALESCE(SUM(o.open_count), 0)").Scan(&counts.NfcOpens)

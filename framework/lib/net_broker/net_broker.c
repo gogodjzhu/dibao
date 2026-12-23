@@ -32,7 +32,7 @@ typedef struct {
     char model[48];
     char firmware[16];
 } register_req_t;
-typedef struct { uint32_t tag; int rating; } rate_req_t;
+typedef struct { uint32_t tag; char value[8]; } reaction_req_t;
 
 static register_req_t s_req_register;
 static link_register_resp_t s_resp_register;
@@ -41,8 +41,10 @@ static link_pairing_resp_t s_resp_pairing;
 static content_item_t s_resp_next;
 static content_image_req_t s_req_image;
 static content_image_resp_t s_resp_image;
-static rate_req_t s_req_rate;
+static reaction_req_t s_req_reaction;
 static stock_snapshot_t s_resp_stocks;
+static config_resp_t s_resp_config;
+static config_ack_req_t s_req_config_ack;
 static focus_config_resp_t s_resp_focus_config;
 static focus_report_req_t s_req_focus_report;
 
@@ -56,21 +58,24 @@ static void *resp_slot(net_ep_t ep)
     case NET_EP_NEXT: return &s_resp_next;
     case NET_EP_IMAGE: return &s_resp_image;
     case NET_EP_STOCKS: return &s_resp_stocks;
+    case NET_EP_CONFIG: return &s_resp_config;
     case NET_EP_PRESENCE_CONFIG: return &s_resp_focus_config;
-    default: return NULL;   /* rate/health/report 无响应体 */
+    default: return NULL;   /* reaction/ack/health/report 无响应体 */
     }
 }
 
 net_lane_t net_ep_lane(net_ep_t ep)
 {
     switch (ep) {
-    case NET_EP_RATE:
+    case NET_EP_REACTION:
     case NET_EP_PAIRING_REFRESH:
     case NET_EP_HEALTH:
         return NET_LANE_INTERACTIVE;
     case NET_EP_REGISTER:
     case NET_EP_ME:
     case NET_EP_PAIRING_POLL:
+    case NET_EP_CONFIG:
+    case NET_EP_CONFIG_ACK:
         return NET_LANE_LINK;
     case NET_EP_NEXT:
         return NET_LANE_CONTENT;
@@ -93,7 +98,7 @@ uint32_t net_ep_timeout_ms(net_ep_t ep)
     case NET_EP_PRESENCE_CONFIG:
     case NET_EP_PRESENCE_REPORT:
         return 45000;
-    case NET_EP_RATE:
+    case NET_EP_REACTION:
     case NET_EP_HEALTH:
         return 8000 + 6000;
     default:
@@ -106,7 +111,8 @@ size_t broker_req_size(net_ep_t ep)
     switch (ep) {
     case NET_EP_REGISTER: return sizeof(register_req_t);
     case NET_EP_IMAGE: return sizeof(content_image_req_t);
-    case NET_EP_RATE: return sizeof(rate_req_t);
+    case NET_EP_REACTION: return sizeof(reaction_req_t);
+    case NET_EP_CONFIG_ACK: return sizeof(config_ack_req_t);
     case NET_EP_PRESENCE_REPORT: return sizeof(focus_report_req_t);
     default: return 0;
     }
@@ -144,7 +150,8 @@ bool broker_request(net_ep_t ep, const void *req, size_t size)
         switch (ep) {
         case NET_EP_REGISTER: s_req_register = *(const register_req_t *)req; break;
         case NET_EP_IMAGE: s_req_image = *(const content_image_req_t *)req; break;
-        case NET_EP_RATE: s_req_rate = *(const rate_req_t *)req; break;
+        case NET_EP_REACTION: s_req_reaction = *(const reaction_req_t *)req; break;
+        case NET_EP_CONFIG_ACK: s_req_config_ack = *(const config_ack_req_t *)req; break;
         case NET_EP_PRESENCE_REPORT: s_req_focus_report = *(const focus_report_req_t *)req; break;
         default: break;
         }
@@ -265,13 +272,13 @@ void broker_execute(net_ep_t ep, uint32_t id)
         publish_result(ep, id, &api, resp.data, resp.size, req.tag);
         return;
     }
-    case NET_EP_RATE: {
-        rate_req_t req;
+    case NET_EP_REACTION: {
+        reaction_req_t req;
         kernel_lock();
-        req = s_req_rate;
+        req = s_req_reaction;
         kernel_unlock();
         tag = req.tag;
-        api = content_api_rate(&config, req.tag, req.rating);
+        api = content_api_reaction(&config, req.tag, req.value);
         break;
     }
     case NET_EP_STOCKS:
@@ -280,6 +287,17 @@ void broker_execute(net_ep_t ep, uint32_t id)
     case NET_EP_HEALTH:
         api = link_api_health(&config);
         break;
+    case NET_EP_CONFIG:
+        api = config_api_get(&config, &s_resp_config);
+        break;
+    case NET_EP_CONFIG_ACK: {
+        config_ack_req_t req;
+        kernel_lock();
+        req = s_req_config_ack;
+        kernel_unlock();
+        api = config_api_ack(&config, req.version);
+        break;
+    }
     case NET_EP_PRESENCE_CONFIG:
         api = focus_api_config(&config, &s_resp_focus_config);
         break;

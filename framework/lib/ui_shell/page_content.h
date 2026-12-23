@@ -1,6 +1,6 @@
 #ifndef PAGE_CONTENT_H
 #define PAGE_CONTENT_H
-/* 内容页：LVGL 图像部件直读 PSRAM 帧 + banner + 评分/提交条 + 番茄角标。 */
+/* 内容页：LVGL 图像部件直读 PSRAM 帧 + banner + 三元评价/提交条 + 专注角标。 */
 #include "content_svc.h"
 #include "focus_svc.h"
 #include "stock_snapshot.h"

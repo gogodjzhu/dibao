@@ -37,6 +37,9 @@ void banner_view_reset(void);
 void banner_view_set_progress(int percent);
 /* 行情快照更新：增量重排左栏字形（标题字形保留不动） */
 void banner_view_set_stocks(const stock_snapshot_t *stocks);
+/* 涨跌配色：true=红涨绿跌（A 股习惯），false=绿涨红跌（默认）。
+ * 变化后已生效行情重新入队，在下一次两栏静止的窗口重排生效。 */
+void banner_view_set_red_up(bool red_up);
 
 #ifdef __cplusplus
 }

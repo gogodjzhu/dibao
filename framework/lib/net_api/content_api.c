@@ -1,4 +1,4 @@
-/* 内容域 API：next、图片下载、评分。 */
+/* 内容域 API：next、图片下载、三元评价。 */
 #include "net_api.h"
 #include "api_util.h"
 
@@ -42,15 +42,15 @@ net_result_t content_api_image(const app_config_t *config, const char *url, cont
     return result;
 }
 
-net_result_t content_api_rate(const app_config_t *config, uint32_t item_id, int rating)
+net_result_t content_api_reaction(const app_config_t *config, uint32_t item_id, const char *value)
 {
     char url[CONFIG_URL_MAX];
     net_result_t result = {.error = ESP_ERR_INVALID_ARG};
-    if (rating < 1 || rating > 5 || !item_id
-        || !config_model_rating_url(config, item_id, url, sizeof(url))) return result;
+    if (!item_id || !value || !value[0]
+        || !config_model_reaction_url(config, url, sizeof(url))) return result;
     cJSON *root = cJSON_CreateObject();
     if (!root || !cJSON_AddNumberToObject(root, "item_id", item_id)
-        || !cJSON_AddNumberToObject(root, "rating", rating)) {
+        || !cJSON_AddStringToObject(root, "value", value)) {
         cJSON_Delete(root);
         return (net_result_t){.error = ESP_ERR_NO_MEM};
     }

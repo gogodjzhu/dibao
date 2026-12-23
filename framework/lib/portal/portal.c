@@ -5,7 +5,10 @@
 #include "app_config.h"
 #include "ble_presence.h"
 #include "config_service.h"
+#include "config_sync.h"
 #include "content_svc.h"
+#include "device_config.h"
+#include "display_port.h"
 #include "event_bus.h"
 #include "focus_svc.h"
 #include "link_svc.h"
@@ -132,8 +135,9 @@ static cJSON *pomodoro_status_json(void)
 {
     focus_snapshot_t focus;
     bool has_focus = state_read(FOCUS_STATE_DOMAIN, &focus, sizeof(focus));
-    sit_config_t config;
-    sit_reminder_store_get_config(&config);
+    /* 启停与久坐阈值来自服务端设备配置整包（device_config 唯一权威） */
+    device_cfg_t cfg;
+    device_config_get(&cfg);
 
     cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
@@ -148,9 +152,26 @@ static cJSON *pomodoro_status_json(void)
     cJSON_AddBoolToObject(root, "reminding", has_focus && focus.reminding);
     cJSON_AddNumberToObject(root, "rssi", has_focus ? focus.rssi : 0);
     cJSON_AddNumberToObject(root, "resolved_count", has_focus ? focus.resolved_count : 0);
-    cJSON_AddBoolToObject(root, "enabled", config.enabled);
-    cJSON_AddNumberToObject(root, "sit_minutes", config.sit_minutes);
+    cJSON_AddBoolToObject(root, "enabled", cfg.focus.enabled);
+    cJSON_AddNumberToObject(root, "sit_minutes", cfg.focus.sit_minutes);
     return root;
+}
+
+/* ---------- iOS/Android 配网探测抑制 ----------
+ * 手机连上配网热点后会探测互联网可达性，收不到期望响应会被系统
+ * 强制跳转到自带配网页；这里按各平台期望应答，让探测安静通过，
+ * 配网门户 SPA 由用户主动打开（见 docs/app-redesign-spec.md §5）。 */
+static esp_err_t probe_204_handler(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "204 No Content");
+    httpd_resp_set_type(req, HTTPD_TYPE_TEXT);
+    return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t probe_success_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, HTTPD_TYPE_TEXT);
+    return httpd_resp_send(req, "Success", 7);
 }
 
 /* ---------- 处理器 ---------- */
@@ -223,37 +244,22 @@ static esp_err_t wifi_save_handler(httpd_req_t *req)
 
 static esp_err_t server_save_handler(httpd_req_t *req)
 {
-    char body[1024];
+    char body[512];
     if (receive_body(req, body, sizeof(body)) != ESP_OK) return ESP_FAIL;
     cJSON *root = cJSON_Parse(body);
     if (!root) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
     const cJSON *url = cJSON_GetObjectItemCaseSensitive(root, "api_base_url");
-    const cJSON *flip = cJSON_GetObjectItemCaseSensitive(root, "display_flip");
-    const cJSON *interval = cJSON_GetObjectItemCaseSensitive(root, "next_interval_sec");
     bool valid = cJSON_IsString(url) && config_model_http_url(url->valuestring);
     char url_value[CONFIG_URL_MAX] = "";
-    uint8_t flip_value = 0;
-    uint32_t interval_ms = 0;
-    if (valid) {
-        snprintf(url_value, sizeof(url_value), "%s", url->valuestring);
-        if (cJSON_IsNumber(flip)) flip_value = flip->valueint ? 1 : 0;
-        if (cJSON_IsNumber(interval)) {
-            int seconds = interval->valueint;
-            if (seconds != 0 && (seconds < 10 || seconds > 600)) valid = false;
-            else interval_ms = (uint32_t)seconds * 1000U;
-        }
-    }
-    app_config_t before;
-    app_config_get_active(&before);
+    if (valid) snprintf(url_value, sizeof(url_value), "%s", url->valuestring);
     cJSON_Delete(root);
-    if (!valid) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid server settings");
-    esp_err_t err = app_config_save_server(url_value, flip_value, interval_ms);
+    if (!valid) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid server url");
+    /* 门户只保存服务器地址：展示/专注/行情等设备配置由服务端整包
+     * 下发（config_sync），不再经门户；地址变化即清空令牌重新注册。 */
+    esp_err_t err = app_config_save_server(url_value);
     if (err != ESP_OK) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "not saved");
-    bool flip_changed = before.display_flip != flip_value;
-    if (flip_changed) restart_guard_request(1800);
     cJSON *reply = cJSON_CreateObject();
     cJSON_AddBoolToObject(reply, "ok", true);
-    cJSON_AddBoolToObject(reply, "restart", flip_changed);
     return send_json(req, reply);
 }
 
@@ -344,9 +350,10 @@ static esp_err_t reset_handler(httpd_req_t *req)
 {
     esp_err_t err = app_config_reset_all();
     if (err != ESP_OK) ESP_LOGW(TAG, "清除配置失败: %s", esp_err_to_name(err));
-    /* 出厂设置同时清除手机 IRK 与久坐提醒策略。 */
+    /* 出厂设置同时清除手机 IRK、久坐本地阈值与服务端配置缓存。 */
     ble_presence_clear_irk();
     sit_reminder_store_reset();
+    device_config_reset();
     esp_err_t served = serve_file(req, "success.html");
     if (served == ESP_OK) restart_guard_request(1800);
     return served;
@@ -357,11 +364,13 @@ static esp_err_t status_handler(httpd_req_t *req)
     wifi_info_t wifi;
     link_snapshot_t link;
     content_snapshot_t content;
+    config_snapshot_t device_cfg;
     app_config_t config;
     app_config_status_t config_status;
     wifi_manager_get_snapshot(&wifi);
     if (!state_read(LINK_STATE_DOMAIN, &link, sizeof(link))) memset(&link, 0, sizeof(link));
     if (!state_read(CONTENT_STATE_DOMAIN, &content, sizeof(content))) memset(&content, 0, sizeof(content));
+    if (!state_read(CONFIG_STATE_DOMAIN, &device_cfg, sizeof(device_cfg))) memset(&device_cfg, 0, sizeof(device_cfg));
     app_config_get_active(&config);
     app_config_get_status(&config_status);
 
@@ -374,8 +383,19 @@ static esp_err_t status_handler(httpd_req_t *req)
     snprintf(firmware, sizeof(firmware), "v%d", CONFIG_FIRMWARE_VERSION);
     cJSON_AddStringToObject(root, "firmware", firmware);
     cJSON_AddStringToObject(root, "model", CONFIG_DEVICE_MODEL);
-    cJSON_AddNumberToObject(root, "display_flip", config.display_flip);
-    cJSON_AddNumberToObject(root, "next_interval_ms", config.next_interval_ms);
+    /* 设备配置整包摘要：服务端唯一权威，门户只读展示 */
+    cJSON_AddNumberToObject(root, "config_version", device_cfg.version);
+    cJSON_AddBoolToObject(root, "display_flip", device_cfg.flip);
+    cJSON_AddNumberToObject(root, "next_interval_sec", device_cfg.next_interval_sec);
+    cJSON_AddBoolToObject(root, "night_enabled", device_cfg.night_enabled);
+    char night[24];
+    snprintf(night, sizeof(night), "%02u:%02u-%02u:%02u",
+             (unsigned)(device_cfg.night_start_min / 60), (unsigned)(device_cfg.night_start_min % 60),
+             (unsigned)(device_cfg.night_end_min / 60), (unsigned)(device_cfg.night_end_min % 60));
+    cJSON_AddStringToObject(root, "night_window", night);
+    cJSON_AddBoolToObject(root, "market_enabled", device_cfg.market_enabled);
+    cJSON_AddBoolToObject(root, "red_up", device_cfg.red_up);
+    cJSON_AddBoolToObject(root, "screen_off", display_port_screen_off());
     cJSON_AddStringToObject(root, "config_state", app_config_state_name(config_status.state));
     cJSON_AddBoolToObject(root, "config_degraded", app_config_is_degraded());
     cJSON_AddNumberToObject(root, "wifi_status", wifi.status);
@@ -421,6 +441,12 @@ static httpd_uri_t s_routes[] = {
     {.uri = "/pair", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
     {.uri = "/status", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
     {.uri = "/reset", .method = HTTP_GET, .handler = page_handler, .user_ctx = "index.html"},
+    /* 配网探测抑制：Android（generate_204）与 iOS（hotspot-detect）各自
+     * 的期望应答，避免系统强制弹出 captive portal 配网页。 */
+    {.uri = "/generate_204", .method = HTTP_GET, .handler = probe_204_handler},
+    {.uri = "/gen_204", .method = HTTP_GET, .handler = probe_204_handler},
+    {.uri = "/hotspot-detect.html", .method = HTTP_GET, .handler = probe_success_handler},
+    {.uri = "/library/test/success", .method = HTTP_GET, .handler = probe_success_handler},
     {.uri = "/api/wifi/scan", .method = HTTP_GET, .handler = wifi_scan_handler},
     {.uri = "/api/wifi", .method = HTTP_POST, .handler = wifi_save_handler},
     {.uri = "/api/server", .method = HTTP_POST, .handler = server_save_handler},

@@ -49,7 +49,7 @@ export function AdminConfigPage() {
         type="info"
         showIcon
         message="运行期配置"
-        description="翻译开关、注册策略、抓取周期、保留时长与兴趣模型保存后立即写入数据库。兴趣模型修改会让旧评分策略失效并在后台重评。行情关注列表由每个用户自行维护，全局刷新间隔在 config.yaml 的 stocks.refresh_seconds 配置。"
+        description="翻译开关、注册策略、抓取周期、保留时长与兴趣模型保存后立即写入数据库。兴趣模型修改会让旧评分策略失效并在后台重评。行情关注列表跟着每台设备走，由用户在 App 内为各设备维护，全局刷新间隔在 config.yaml 的 stocks.refresh_seconds 配置。"
       />
       <Card
         title="全局配置"

@@ -7,8 +7,10 @@
 #include "board_led.h"
 #include "button_input.h"
 #include "config_service.h"
+#include "config_sync.h"
 #include "content_svc.h"
 #include "dev_console.h"
+#include "device_config.h"
 #include "display_port.h"
 #include "event_bus.h"
 #include "focus_svc.h"
@@ -52,6 +54,7 @@ static link_snapshot_t s_state_link;
 static content_snapshot_t s_state_content;
 static stock_snapshot_t s_state_market;
 static focus_snapshot_t s_state_focus;
+static config_snapshot_t s_state_config;
 
 /* ---------- 内核端口（FreeRTOS 实现） ---------- */
 
@@ -201,6 +204,7 @@ static void on_command(const event_t *event, void *ctx)
         app_config_reset_all();
         ble_presence_clear_irk();
         sit_reminder_store_reset();
+        device_config_reset();
         restart_guard_request(1800);
         break;
     default:
@@ -229,10 +233,11 @@ esp_err_t app_core_start(void)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
              (unsigned)esp_get_free_heap_size());
 
-    /* 1. 存储与配置 */
+    /* 1. 存储与配置（app_config 管 WiFi/身份；device_config 管服务端整包缓存） */
     esp_err_t err = nvs_manager_init();
     if (err != ESP_OK) return err;
     if ((err = app_config_init()) != ESP_OK) return err;
+    device_config_init();
     config_service_init();
     restart_guard_init();
     ESP_LOGI(TAG, "阶段1 存储与配置完成");
@@ -253,16 +258,17 @@ esp_err_t app_core_start(void)
         || !state_register(LINK_STATE_DOMAIN, &s_state_link, sizeof(s_state_link))
         || !state_register(CONTENT_STATE_DOMAIN, &s_state_content, sizeof(s_state_content))
         || !state_register(MARKET_STATE_DOMAIN, &s_state_market, sizeof(s_state_market))
-        || !state_register(FOCUS_STATE_DOMAIN, &s_state_focus, sizeof(s_state_focus))) {
+        || !state_register(FOCUS_STATE_DOMAIN, &s_state_focus, sizeof(s_state_focus))
+        || !state_register(CONFIG_STATE_DOMAIN, &s_state_config, sizeof(s_state_config))) {
         ESP_LOGE(TAG, "状态域注册失败");
         return ESP_ERR_NO_MEM;
     }
     ESP_LOGI(TAG, "阶段2 内核就绪");
 
-    /* 3. 显示（LVGL 唯一写屏经 display_port） */
-    app_config_t config;
-    app_config_get_active(&config);
-    if ((err = display_port_init(config.display_flip != 0)) != ESP_OK) {
+    /* 3. 显示（LVGL 唯一写屏经 display_port）：翻转位来自设备配置整包 */
+    device_cfg_t device_cfg;
+    device_config_get(&device_cfg);
+    if ((err = display_port_init(device_cfg.display.flip)) != ESP_OK) {
         ESP_LOGE(TAG, "显示初始化失败: %s", esp_err_to_name(err));
         return err;
     }
@@ -303,12 +309,16 @@ esp_err_t app_core_start(void)
     kernel_timer_every(20, button_tick, NULL);
     kernel_timer_every(60000, metrics_tick_adapter, NULL);
 
-    /* 7. 领域服务 */
+    /* 7. 领域服务
+     * config_sync 紧跟 link_svc：订阅顺序=初始化顺序，解绑事件里
+     * 它必须先于 focus_svc 复位设备配置整包（focus 再按默认值重应用）。
+     * 事件只在 kernel_loop 起飞后才分发，此处的注册顺序即分发顺序。 */
     uint8_t mac[6];
     char hardware[CONFIG_DEVICE_MAX];
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK
         || !config_model_hardware_id(mac, hardware, sizeof(hardware))) return ESP_FAIL;
     link_svc_init(hardware);
+    config_sync_init();
     content_svc_init();
     market_svc_init();
     focus_svc_bind(&s_focus_env);

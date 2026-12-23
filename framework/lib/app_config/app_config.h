@@ -35,7 +35,9 @@ uint32_t app_config_generation(void);
 
 esp_err_t app_config_save(const app_config_t *config);
 esp_err_t app_config_save_wifi(const char *ssid, const char *password);
-esp_err_t app_config_save_server(const char *api_base_url, uint8_t display_flip, uint32_t next_interval_ms);
+/* 只保存服务器地址；地址变化清空旧令牌强制重新注册（展示/专注/行情
+ * 等设备配置由服务端整包下发，不再经门户）。 */
+esp_err_t app_config_save_server(const char *api_base_url);
 esp_err_t app_config_save_registration(const char *device_id, const char *device_token);
 esp_err_t app_config_clear_registration(void);
 esp_err_t app_config_clear_wifi(void);

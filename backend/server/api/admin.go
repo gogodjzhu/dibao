@@ -64,7 +64,7 @@ type adminCounts struct {
 	Subscriptions int64 `json:"subscriptions"`
 	Items         int64 `json:"items"`
 	ItemsToday    int64 `json:"items_today"`
-	Ratings       int64 `json:"ratings"`
+	Reactions     int64 `json:"reactions"`
 	NfcOpens      int64 `json:"nfc_opens"`
 }
 
@@ -80,7 +80,7 @@ func (s *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
 	s.DB.Model(&models.Subscription{}).Count(&counts.Subscriptions)
 	s.DB.Model(&models.Item{}).Count(&counts.Items)
 	s.DB.Model(&models.Item{}).Where("COALESCE(published_at, created_at) >= ?", dayStart).Count(&counts.ItemsToday)
-	s.DB.Model(&models.ItemRating{}).Count(&counts.Ratings)
+	s.DB.Model(&models.ItemReaction{}).Count(&counts.Reactions)
 	s.DB.Model(&models.ItemNfcOpen{}).Select("COALESCE(SUM(open_count),0)").Scan(&counts.NfcOpens)
 
 	settings, _ := database.GetSettings(s.DB)
@@ -410,9 +410,10 @@ func (s *Server) adminDeleteSource(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(ids) > 0 {
 			tx.Where("item_id IN ?", ids).Delete(&models.DeviceItemView{})
-			tx.Where("item_id IN ?", ids).Delete(&models.ItemRating{})
+			tx.Where("item_id IN ?", ids).Delete(&models.ItemReaction{})
 			tx.Where("item_id IN ?", ids).Delete(&models.ItemNfcOpen{})
 			tx.Where("item_id IN ?", ids).Delete(&models.UserItemInterest{})
+			tx.Where("item_id IN ?", ids).Delete(&models.EditionItem{})
 			tx.Where("id IN ?", ids).Delete(&models.Item{})
 		}
 		tx.Where("source_id = ?", id).Delete(&models.Subscription{})

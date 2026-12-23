@@ -13,6 +13,12 @@ extern "C" {
 /* 初始化显示驱动并创建 LVGL display；flip 为屏幕 180° 翻转配置 */
 esp_err_t display_port_init(bool flip_180);
 
+/* 夜间熄屏开关：true 进入睡眠并丢弃渲染；false 唤醒后由调用方全量重绘。
+ * 只应在 LVGL 所属任务（泵任务）调用：flush 与本开关同任务，无需加锁。 */
+void display_port_set_screen_off(bool off);
+/* 当前是否处于熄屏睡眠 */
+bool display_port_screen_off(void);
+
 /* 渲染观测：自上次 reset 后的 flush 统计（µs），用于慢渲染诊断 */
 typedef struct {
     uint32_t chunks;        /* flush 块数 */
